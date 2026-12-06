@@ -16,6 +16,7 @@ class Staff extends Model
 
     protected $fillable = [
         'business_id',
+        'location_id',
         'staff_code',
         'first_name',
         'last_name',
@@ -67,6 +68,11 @@ class Staff extends Model
     public function business(): BelongsTo
     {
         return $this->belongsTo(Business::class);
+    }
+
+    public function location(): BelongsTo
+    {
+        return $this->belongsTo(Location::class);
     }
 
     public function shift(): BelongsTo

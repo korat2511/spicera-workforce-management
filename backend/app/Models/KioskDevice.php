@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Database\Factories\KioskDeviceFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -9,11 +10,12 @@ use Illuminate\Support\Str;
 
 class KioskDevice extends Model
 {
-    /** @use HasFactory<\Database\Factories\KioskDeviceFactory> */
+    /** @use HasFactory<KioskDeviceFactory> */
     use HasFactory;
 
     protected $fillable = [
         'business_id',
+        'location_id',
         'name',
         'platform',
         'model',
@@ -37,6 +39,11 @@ class KioskDevice extends Model
     public function business(): BelongsTo
     {
         return $this->belongsTo(Business::class);
+    }
+
+    public function location(): BelongsTo
+    {
+        return $this->belongsTo(Location::class);
     }
 
     public function isRevoked(): bool

@@ -14,6 +14,8 @@ import '../../core/utils/responsive_utils.dart';
 import '../../core/utils/snackbar_utils.dart';
 import '../../shared_widgets/app_section_card.dart';
 import '../../shared_widgets/app_segmented_control.dart';
+import '../locations/data/location_api_service.dart';
+import '../locations/data/location_model.dart';
 import 'data/staff_api_service.dart';
 import 'staff_pin_shift_screen.dart';
 
@@ -34,6 +36,7 @@ class _CreateStaffScreenState extends State<CreateStaffScreen> {
 
   final _formKey = GlobalKey<FormState>();
   final _staffApiService = const StaffApiService();
+  final _locationApiService = const LocationApiService();
 
   final _fullNameController = TextEditingController();
   final _phoneController = TextEditingController();
@@ -61,6 +64,34 @@ class _CreateStaffScreenState extends State<CreateStaffScreen> {
   String _overtimeCustomType = 'multiplier';
   bool _isSaving = false;
   File? _profilePhoto;
+
+  List<Location> _locations = [];
+  bool _isLoadingLocations = true;
+  int? _locationId;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLocations();
+  }
+
+  Future<void> _loadLocations() async {
+    try {
+      final locations = await _locationApiService.getLocations(
+        status: 'active',
+      );
+      if (!mounted) return;
+      setState(() {
+        _locations = locations;
+        _isLoadingLocations = false;
+        _locationId = locations.isEmpty ? null : locations.first.id;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoadingLocations = false);
+      SnackbarUtils.showError(context, e.message);
+    }
+  }
 
   @override
   void dispose() {
@@ -244,6 +275,14 @@ class _CreateStaffScreenState extends State<CreateStaffScreen> {
       return;
     }
 
+    if (_locationId == null) {
+      SnackbarUtils.showError(
+        context,
+        'Add a location before creating staff (More > Locations).',
+      );
+      return;
+    }
+
     setState(() => _isSaving = true);
 
     final (firstName, lastName) = _splitFullName();
@@ -251,6 +290,7 @@ class _CreateStaffScreenState extends State<CreateStaffScreen> {
 
     try {
       final created = await _staffApiService.createStaff(
+        locationId: _locationId!,
         firstName: firstName,
         lastName: lastName,
         phone: '+61$phoneDigits',
@@ -406,6 +446,39 @@ class _CreateStaffScreenState extends State<CreateStaffScreen> {
               title: 'Employment Details',
               subtitle: 'Role & address',
               children: [
+                _labeledField(
+                  label: 'Location',
+                  required: true,
+                  field: _isLoadingLocations
+                      ? const Padding(
+                          padding: EdgeInsets.symmetric(
+                            vertical: AppSpacing.sm,
+                          ),
+                          child: LinearProgressIndicator(),
+                        )
+                      : _locations.isEmpty
+                      ? Text(
+                          'No locations available. Add one from More > Locations.',
+                          style: AppTypography.bodyMd(color: AppColors.error),
+                        )
+                      : AppSegmentedControl(
+                          options: _locations
+                              .map((location) => location.name)
+                              .toList(),
+                          value: _locations
+                              .firstWhere(
+                                (location) => location.id == _locationId,
+                                orElse: () => _locations.first,
+                              )
+                              .name,
+                          onChanged: (name) => setState(() {
+                            _locationId = _locations
+                                .firstWhere((location) => location.name == name)
+                                .id;
+                          }),
+                        ),
+                ),
+                const SizedBox(height: AppSpacing.lg),
                 _labeledField(
                   label: 'Employment Type',
                   required: true,

@@ -43,6 +43,10 @@ class UpdateStaffRequest extends FormRequest
                 'max:50',
                 Rule::unique('staff', 'staff_code')->where('business_id', $businessId)->ignore($staffId),
             ],
+            'location_id' => [
+                $required,
+                Rule::exists('locations', 'id')->where('business_id', $businessId),
+            ],
             'first_name' => [$required, 'string', 'max:255'],
             'last_name' => [$required, 'string', 'max:255'],
             'email' => ['sometimes', 'nullable', 'email', 'max:255'],

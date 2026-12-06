@@ -15,12 +15,20 @@ class KioskDeviceApiService {
 
   /// Registers a new kiosk device and returns the one-time plaintext token
   /// (never retrievable again) alongside the created device.
-  Future<(KioskDevice, String)> register(String name) async {
+  Future<(KioskDevice, String)> register({
+    required String name,
+    required int locationId,
+  }) async {
     final (platform, model) = await DeviceInfoUtils.current();
 
     final response = await ApiClient.postJson(
       path: '/kiosk-devices',
-      body: {'name': name, 'platform': platform, 'model': model},
+      body: {
+        'name': name,
+        'location_id': locationId,
+        'platform': platform,
+        'model': model,
+      },
     );
     final data = response['data'] as Map<String, dynamic>;
     final device = KioskDevice.fromJson(data['device'] as Map<String, dynamic>);

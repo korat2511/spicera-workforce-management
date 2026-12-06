@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\KioskDeviceController;
+use App\Http\Controllers\Api\LocationController;
 use App\Http\Controllers\Api\ShiftController;
 use App\Http\Controllers\Api\StaffController;
 use Illuminate\Support\Facades\Route;
@@ -21,6 +22,8 @@ Route::prefix('v1')->group(function (): void {
     // Kiosk-only: no Sanctum session, gated by the paired device token instead.
     Route::middleware('kiosk')->group(function (): void {
         Route::post('/attendance/punch', [AttendanceController::class, 'punch']);
+        Route::post('/attendance/break/start', [AttendanceController::class, 'breakStart']);
+        Route::post('/attendance/break/end', [AttendanceController::class, 'breakEnd']);
     });
 
     Route::middleware('auth:sanctum')->group(function (): void {
@@ -35,6 +38,14 @@ Route::prefix('v1')->group(function (): void {
             Route::patch('/{id}/pin', [StaffController::class, 'setPin']);
             Route::post('/{id}/pin/verify', [StaffController::class, 'verifyPin']);
             Route::patch('/{id}/shift', [StaffController::class, 'assignShift']);
+        });
+
+        Route::prefix('locations')->group(function (): void {
+            Route::get('/', [LocationController::class, 'index']);
+            Route::get('/{id}', [LocationController::class, 'show']);
+            Route::post('/', [LocationController::class, 'store']);
+            Route::match(['put', 'patch'], '/{id}', [LocationController::class, 'update']);
+            Route::patch('/{id}/status', [LocationController::class, 'changeStatus']);
         });
 
         Route::prefix('shifts')->group(function (): void {

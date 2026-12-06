@@ -12,6 +12,7 @@ import '../../core/utils/snackbar_utils.dart';
 import '../../shared_widgets/animated_brand_background.dart';
 import '../auth/login_screen.dart';
 import 'attendance_camera_screen.dart';
+import 'break_pin_sheet.dart';
 
 /// Shown after the splash screen when no admin is logged in on this device.
 /// The shared-device entry point: staff self-serve attendance here, admins
@@ -20,16 +21,29 @@ class GateScreen extends StatelessWidget {
   const GateScreen({super.key});
 
   void _markAttendance(BuildContext context) {
-    if (!kioskDeviceController.isPaired) {
-      SnackbarUtils.showError(
-        context,
-        "This device isn't set up for attendance yet. Ask an admin to "
-        'pair it from Login as Admin → More → Kiosk Devices.',
-      );
-      return;
-    }
-
+    if (!_requirePairedDevice(context)) return;
     NavigationUtils.push(const AttendanceCameraScreen(), context: context);
+  }
+
+  void _takeBreak(BuildContext context) {
+    if (!_requirePairedDevice(context)) return;
+    showBreakPinSheet(context, action: BreakAction.start);
+  }
+
+  void _continueWork(BuildContext context) {
+    if (!_requirePairedDevice(context)) return;
+    showBreakPinSheet(context, action: BreakAction.end);
+  }
+
+  bool _requirePairedDevice(BuildContext context) {
+    if (kioskDeviceController.isPaired) return true;
+
+    SnackbarUtils.showError(
+      context,
+      "This device isn't set up for attendance yet. Ask an admin to "
+      'pair it from Login as Admin → More → Kiosk Devices.',
+    );
+    return false;
   }
 
   void _loginAsAdmin(BuildContext context) {
@@ -89,6 +103,22 @@ class GateScreen extends StatelessWidget {
                       subtitle: 'For staff — check in or out with your PIN',
                       filled: true,
                       onTap: () => _markAttendance(context),
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                    _GateOption(
+                      icon: Icons.free_breakfast_outlined,
+                      title: 'Take a Break',
+                      subtitle: 'For staff — start your break with your PIN',
+                      filled: false,
+                      onTap: () => _takeBreak(context),
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                    _GateOption(
+                      icon: Icons.play_circle_outline,
+                      title: 'Continue Work',
+                      subtitle: 'For staff — end your break with your PIN',
+                      filled: false,
+                      onTap: () => _continueWork(context),
                     ),
                     const SizedBox(height: AppSpacing.lg),
                     _GateOption(

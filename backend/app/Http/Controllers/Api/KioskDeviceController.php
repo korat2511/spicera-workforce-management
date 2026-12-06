@@ -17,7 +17,8 @@ class KioskDeviceController extends Controller
     {
         $business = BusinessContext::resolve();
 
-        $devices = KioskDevice::where('business_id', $business->id)
+        $devices = KioskDevice::with('location')
+            ->where('business_id', $business->id)
             ->orderByDesc('created_at')
             ->get();
 
@@ -34,11 +35,13 @@ class KioskDeviceController extends Controller
 
         $device = KioskDevice::create([
             'business_id' => $business->id,
+            'location_id' => $request->validated('location_id'),
             'name' => $request->validated('name'),
             'platform' => $request->validated('platform'),
             'model' => $request->validated('model'),
             'token_hash' => KioskDevice::hashToken($token),
         ]);
+        $device->load('location');
 
         return ApiResponse::success([
             'device' => new KioskDeviceResource($device),

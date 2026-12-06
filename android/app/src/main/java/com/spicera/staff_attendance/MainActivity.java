@@ -1,4 +1,4 @@
-package com.velocore.staff_attendance;
+package com.spicera.staff_attendance;
 
 import io.flutter.embedding.android.FlutterActivity;
 

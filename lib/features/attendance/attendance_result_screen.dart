@@ -47,7 +47,12 @@ class _AttendanceResultScreenState extends State<AttendanceResultScreen> {
   @override
   Widget build(BuildContext context) {
     final record = widget.record;
-    final actionLabel = record.isCheckIn ? 'Checked In' : 'Checked Out';
+    final actionLabel = switch (record.type) {
+      'check_in' => 'Checked In',
+      'break_start' => 'On a Break',
+      'break_end' => 'Back to Work',
+      _ => 'Checked Out',
+    };
     final time = DateTimeUtils.formatTime(record.recordedAt.toLocal());
 
     return Scaffold(

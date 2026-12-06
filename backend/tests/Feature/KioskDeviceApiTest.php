@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Business;
 use App\Models\KioskDevice;
+use App\Models\Location;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
@@ -16,10 +17,12 @@ class KioskDeviceApiTest extends TestCase
     public function test_it_registers_a_kiosk_device(): void
     {
         $business = Business::factory()->create();
+        $location = Location::factory()->for($business)->create();
         Sanctum::actingAs(User::factory()->for($business)->create());
 
         $response = $this->postJson('/api/v1/kiosk-devices', [
             'name' => 'Front Counter iPad',
+            'location_id' => $location->id,
             'platform' => 'iOS',
             'model' => 'iPad (iOS 17.4)',
         ]);
@@ -51,7 +54,22 @@ class KioskDeviceApiTest extends TestCase
 
         $this->postJson('/api/v1/kiosk-devices', [])
             ->assertStatus(422)
-            ->assertJsonValidationErrors(['name']);
+            ->assertJsonValidationErrors(['name', 'location_id']);
+    }
+
+    public function test_it_rejects_a_location_belonging_to_another_business(): void
+    {
+        $business = Business::factory()->create();
+        $otherBusiness = Business::factory()->create();
+        $otherLocation = Location::factory()->for($otherBusiness)->create();
+        Sanctum::actingAs(User::factory()->for($business)->create());
+
+        $this->postJson('/api/v1/kiosk-devices', [
+            'name' => 'Front Counter iPad',
+            'location_id' => $otherLocation->id,
+        ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['location_id']);
     }
 
     public function test_it_rejects_registration_without_authentication(): void

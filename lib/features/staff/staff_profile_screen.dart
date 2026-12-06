@@ -279,6 +279,11 @@ class _StaffProfileScreenState extends State<StaffProfileScreen> {
         _InfoRows(
           rows: [
             _InfoRow(
+              icon: Icons.storefront_outlined,
+              label: 'Location',
+              value: _staff.locationName ?? 'Not set',
+            ),
+            _InfoRow(
               icon: Icons.badge_outlined,
               label: 'Employment Type',
               value: _staff.employmentType,

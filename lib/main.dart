@@ -37,11 +37,6 @@ class MyApp extends StatelessWidget {
               ).copyWith(textScaler: TextScaler.linear(scale)),
               child: GestureDetector(
                 onTapDown: (details) {
-                  // Only unfocus when the tap didn't land on an editable
-                  // field at all — checking what was actually hit avoids
-                  // racing with that field's own focus request, which is
-                  // what caused the keyboard to flicker closed/reopen when
-                  // tapping directly from one field to the next.
                   final result = BoxHitTestResult();
                   WidgetsBinding.instance.hitTestInView(
                     result,

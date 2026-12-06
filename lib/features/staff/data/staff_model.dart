@@ -26,6 +26,8 @@ class Staff {
     this.profilePhotoUrl,
     this.pinSet = false,
     this.shift,
+    this.locationId,
+    this.locationName,
   });
 
   factory Staff.fromJson(Map<String, dynamic> json) {
@@ -56,6 +58,9 @@ class Staff {
       shift: json['shift'] == null
           ? null
           : Shift.fromJson(json['shift'] as Map<String, dynamic>),
+      locationId: (json['location'] as Map<String, dynamic>?)?['id'] as int?,
+      locationName:
+          (json['location'] as Map<String, dynamic>?)?['name'] as String?,
     );
   }
 
@@ -83,4 +88,6 @@ class Staff {
   final String? profilePhotoUrl;
   final bool pinSet;
   final Shift? shift;
+  final int? locationId;
+  final String? locationName;
 }

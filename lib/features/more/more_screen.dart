@@ -9,6 +9,7 @@ import '../../core/settings/font_scale_controller.dart';
 import '../../core/utils/navigation_utils.dart';
 import '../../core/utils/responsive_utils.dart';
 import '../../shared_widgets/app_section_card.dart';
+import '../locations/locations_screen.dart';
 import 'kiosk_devices_screen.dart';
 
 class MoreScreen extends StatelessWidget {
@@ -141,11 +142,54 @@ class MoreScreen extends StatelessWidget {
           const SizedBox(height: AppSpacing.xl),
           AppSectionCard(
             letter: 'B',
+            title: 'Locations',
+            subtitle: 'Manage the business\'s locations',
+            children: [_LocationsSummaryRow()],
+          ),
+          const SizedBox(height: AppSpacing.xl),
+          AppSectionCard(
+            letter: 'C',
             title: 'Kiosk Devices',
             subtitle: 'Devices that can mark staff attendance',
             children: [_KioskDevicesSummaryRow()],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _LocationsSummaryRow extends StatelessWidget {
+  const _LocationsSummaryRow();
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.surfaceInput,
+      borderRadius: BorderRadius.circular(AppRadius.base),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppRadius.base),
+        onTap: () =>
+            NavigationUtils.push(const LocationsScreen(), context: context),
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.storefront_outlined,
+                color: AppColors.textMuted,
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  'View and manage all locations',
+                  style: AppTypography.bodyMd(color: AppColors.textPrimary),
+                ),
+              ),
+              const Icon(Icons.chevron_right, color: AppColors.textMuted),
+            ],
+          ),
+        ),
       ),
     );
   }

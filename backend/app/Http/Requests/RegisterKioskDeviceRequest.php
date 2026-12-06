@@ -2,8 +2,10 @@
 
 namespace App\Http\Requests;
 
+use App\Support\BusinessContext;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class RegisterKioskDeviceRequest extends FormRequest
 {
@@ -22,8 +24,14 @@ class RegisterKioskDeviceRequest extends FormRequest
      */
     public function rules(): array
     {
+        $businessId = BusinessContext::resolve()->id;
+
         return [
             'name' => ['required', 'string', 'max:255'],
+            'location_id' => [
+                'required',
+                Rule::exists('locations', 'id')->where('business_id', $businessId),
+            ],
             'platform' => ['nullable', 'string', 'max:50'],
             'model' => ['nullable', 'string', 'max:255'],
         ];

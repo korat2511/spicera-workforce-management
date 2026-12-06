@@ -11,6 +11,8 @@ import '../../core/utils/date_time_utils.dart';
 import '../../core/utils/navigation_utils.dart';
 import '../../core/utils/responsive_utils.dart';
 import '../../core/utils/snackbar_utils.dart';
+import '../locations/data/location_api_service.dart';
+import '../locations/data/location_model.dart';
 import 'create_staff_screen.dart';
 import 'data/staff_api_service.dart';
 import 'data/staff_model.dart';
@@ -33,8 +35,11 @@ class _StaffScreenState extends State<StaffScreen> {
   ];
 
   final _staffApiService = const StaffApiService();
+  final _locationApiService = const LocationApiService();
   final _searchController = TextEditingController();
   Timer? _debounce;
+
+  List<Location> _locations = [];
 
   final _items = <Staff>[];
   int _currentPage = 1;
@@ -49,15 +54,29 @@ class _StaffScreenState extends State<StaffScreen> {
 
   String _statusFilter = 'All';
   String _employmentTypeFilter = 'All';
+  int? _locationFilter;
 
   bool get _hasActiveFilters =>
-      _statusFilter != 'All' || _employmentTypeFilter != 'All';
+      _statusFilter != 'All' ||
+      _employmentTypeFilter != 'All' ||
+      _locationFilter != null;
 
   @override
   void initState() {
     super.initState();
     _loadFirstPage();
     _loadStats();
+    _loadLocations();
+  }
+
+  Future<void> _loadLocations() async {
+    try {
+      final locations = await _locationApiService.getLocations();
+      if (!mounted) return;
+      setState(() => _locations = locations);
+    } catch (_) {
+      // The location filter is a convenience — leave it unavailable on failure.
+    }
   }
 
   @override
@@ -108,6 +127,7 @@ class _StaffScreenState extends State<StaffScreen> {
         employmentType: _employmentTypeFilter == 'All'
             ? null
             : _employmentTypeFilter,
+        locationId: _locationFilter,
         page: 1,
       );
 
@@ -146,6 +166,7 @@ class _StaffScreenState extends State<StaffScreen> {
         employmentType: _employmentTypeFilter == 'All'
             ? null
             : _employmentTypeFilter,
+        locationId: _locationFilter,
         page: _currentPage + 1,
       );
 
@@ -315,6 +336,30 @@ class _StaffScreenState extends State<StaffScreen> {
                   },
                 ),
               ),
+              if (_locations.length > 1) ...[
+                const SizedBox(width: AppSpacing.sm),
+                DropdownButtonHideUnderline(
+                  child: DropdownButton<int?>(
+                    value: _locationFilter,
+                    borderRadius: BorderRadius.circular(AppRadius.base),
+                    items: [
+                      const DropdownMenuItem(
+                        value: null,
+                        child: Text('All Locations'),
+                      ),
+                      for (final location in _locations)
+                        DropdownMenuItem(
+                          value: location.id,
+                          child: Text(location.name),
+                        ),
+                    ],
+                    onChanged: (value) {
+                      setState(() => _locationFilter = value);
+                      _loadFirstPage();
+                    },
+                  ),
+                ),
+              ],
             ],
           ),
         ],

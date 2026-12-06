@@ -9,6 +9,8 @@ import '../../core/network/api_exception.dart';
 import '../../core/utils/date_time_utils.dart';
 import '../../core/utils/responsive_utils.dart';
 import '../../core/utils/snackbar_utils.dart';
+import '../locations/data/location_api_service.dart';
+import '../locations/data/location_model.dart';
 import 'data/kiosk_device_api_service.dart';
 import 'data/kiosk_device_model.dart';
 
@@ -49,58 +51,26 @@ class _KioskDevicesScreenState extends State<KioskDevicesScreen> {
   }
 
   Future<void> _registerThisDevice() async {
-    final controller = TextEditingController(text: 'Kiosk Device');
-    final name = await showDialog<String>(
+    final result = await showDialog<(String, int)>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-          'Register This Device',
-          style: AppTypography.headlineSm(color: AppColors.textPrimary),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'This device will be able to mark staff attendance without an '
-              'admin logged in.',
-              style: AppTypography.bodyMd(color: AppColors.textMuted),
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            Text(
-              'Device Name',
-              style: AppTypography.labelLg(color: AppColors.textPrimary),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              autocorrect: false,
-              decoration: const InputDecoration(
-                hintText: 'e.g. Front Counter iPad',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('Register'),
-          ),
-        ],
-      ),
+      builder: (context) => const _RegisterDeviceDialog(),
     );
 
-    if (name == null || name.isEmpty || !mounted) return;
+    if (result == null || !mounted) return;
+    final (name, locationId) = result;
 
     setState(() => _isRegistering = true);
     try {
-      final (device, token) = await _apiService.register(name);
-      await kioskDeviceController.pair(deviceId: device.id, token: token);
+      final (device, token) = await _apiService.register(
+        name: name,
+        locationId: locationId,
+      );
+      await kioskDeviceController.pair(
+        deviceId: device.id,
+        token: token,
+        locationId: device.locationId,
+        locationName: device.locationName,
+      );
       if (!mounted) return;
       setState(() => _isRegistering = false);
       SnackbarUtils.showSuccess(context, 'This device is now paired');
@@ -234,6 +204,127 @@ class _KioskDevicesScreenState extends State<KioskDevicesScreen> {
   }
 }
 
+class _RegisterDeviceDialog extends StatefulWidget {
+  const _RegisterDeviceDialog();
+
+  @override
+  State<_RegisterDeviceDialog> createState() => _RegisterDeviceDialogState();
+}
+
+class _RegisterDeviceDialogState extends State<_RegisterDeviceDialog> {
+  final _locationApiService = const LocationApiService();
+  final _nameController = TextEditingController(text: 'Kiosk Device');
+
+  List<Location> _locations = [];
+  bool _isLoadingLocations = true;
+  int? _locationId;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLocations();
+  }
+
+  Future<void> _loadLocations() async {
+    try {
+      final locations = await _locationApiService.getLocations(
+        status: 'active',
+      );
+      if (!mounted) return;
+      setState(() {
+        _locations = locations;
+        _isLoadingLocations = false;
+        _locationId = locations.isEmpty ? null : locations.first.id;
+      });
+    } on ApiException catch (_) {
+      if (!mounted) return;
+      setState(() => _isLoadingLocations = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = _nameController.text.trim();
+    final canSubmit = name.isNotEmpty && _locationId != null;
+
+    return AlertDialog(
+      title: Text(
+        'Register This Device',
+        style: AppTypography.headlineSm(color: AppColors.textPrimary),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'This device will be able to mark staff attendance without an '
+            'admin logged in.',
+            style: AppTypography.bodyMd(color: AppColors.textMuted),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          Text(
+            'Device Name',
+            style: AppTypography.labelLg(color: AppColors.textPrimary),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          TextField(
+            controller: _nameController,
+            autofocus: true,
+            autocorrect: false,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              hintText: 'e.g. Front Counter iPad',
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          Text(
+            'Location',
+            style: AppTypography.labelLg(color: AppColors.textPrimary),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          if (_isLoadingLocations)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
+              child: LinearProgressIndicator(),
+            )
+          else if (_locations.isEmpty)
+            Text(
+              'No locations available. Add one from More > Locations first.',
+              style: AppTypography.bodyMd(color: AppColors.error),
+            )
+          else
+            DropdownButtonFormField<int>(
+              initialValue: _locationId,
+              items: [
+                for (final location in _locations)
+                  DropdownMenuItem(value: location.id, child: Text(location.name)),
+              ],
+              onChanged: (value) => setState(() => _locationId = value),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: canSubmit
+              ? () => Navigator.of(context).pop((name, _locationId!))
+              : null,
+          child: const Text('Register'),
+        ),
+      ],
+    );
+  }
+}
+
 class _KioskDeviceRow extends StatelessWidget {
   const _KioskDeviceRow({
     required this.device,
@@ -298,6 +389,29 @@ class _KioskDeviceRow extends StatelessWidget {
                       Text(
                         device.model!,
                         style: AppTypography.bodySm(color: AppColors.textMuted),
+                      ),
+                    ],
+                    if (device.locationName != null) ...[
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.storefront_outlined,
+                            size: 14,
+                            color: AppColors.textMuted,
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              device.locationName!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTypography.bodySm(
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ],

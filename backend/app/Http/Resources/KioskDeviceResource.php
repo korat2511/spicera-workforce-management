@@ -2,11 +2,12 @@
 
 namespace App\Http\Resources;
 
+use App\Models\KioskDevice;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
- * @property \App\Models\KioskDevice $resource
+ * @property KioskDevice $resource
  */
 class KioskDeviceResource extends JsonResource
 {
@@ -20,6 +21,7 @@ class KioskDeviceResource extends JsonResource
         return [
             'id' => $this->id,
             'name' => $this->name,
+            'location' => $this->whenLoaded('location', fn () => $this->location ? new LocationResource($this->location) : null),
             'platform' => $this->platform,
             'model' => $this->model,
             'last_seen_at' => $this->last_seen_at?->toIso8601String(),

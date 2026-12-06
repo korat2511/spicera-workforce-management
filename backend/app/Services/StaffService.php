@@ -12,11 +12,11 @@ use Illuminate\Validation\ValidationException;
 class StaffService
 {
     /**
-     * @param  array{search?: ?string, status?: ?string, employment_type?: ?string, per_page?: ?int}  $filters
+     * @param  array{search?: ?string, status?: ?string, employment_type?: ?string, location_id?: ?int, per_page?: ?int}  $filters
      */
     public function list(Business $business, array $filters): LengthAwarePaginator
     {
-        $query = Staff::query()->with(['business', 'shift'])->where('business_id', $business->id);
+        $query = Staff::query()->with(['business', 'shift', 'location'])->where('business_id', $business->id);
 
         if (! empty($filters['search'])) {
             $search = $filters['search'];
@@ -36,6 +36,10 @@ class StaffService
             $query->where('employment_type', $filters['employment_type']);
         }
 
+        if (! empty($filters['location_id'])) {
+            $query->where('location_id', $filters['location_id']);
+        }
+
         $perPage = min((int) ($filters['per_page'] ?? 15), 100);
 
         return $query->orderByDesc('created_at')->paginate($perPage);
@@ -43,7 +47,7 @@ class StaffService
 
     public function find(Business $business, int $id): Staff
     {
-        return Staff::with(['business', 'shift'])->where('business_id', $business->id)->findOrFail($id);
+        return Staff::with(['business', 'shift', 'location'])->where('business_id', $business->id)->findOrFail($id);
     }
 
     /**
@@ -59,7 +63,7 @@ class StaffService
             $data['overtime_rate_type'] = $data['overtime_rate_type'] ?? 'not_eligible';
             $data = $this->normalizeOvertimeFields($data);
 
-            return Staff::create($data)->load(['business', 'shift']);
+            return Staff::create($data)->load(['business', 'shift', 'location']);
         });
     }
 
@@ -76,14 +80,14 @@ class StaffService
 
         $staff->fill($data)->save();
 
-        return $staff->fresh(['business', 'shift']);
+        return $staff->fresh(['business', 'shift', 'location']);
     }
 
     public function changeStatus(Staff $staff, string $status): Staff
     {
         $staff->update(['status' => $status]);
 
-        return $staff->fresh(['business', 'shift']);
+        return $staff->fresh(['business', 'shift', 'location']);
     }
 
     public function setPin(Staff $staff, ?string $pin, ?string $currentPin = null): Staff
@@ -92,7 +96,7 @@ class StaffService
             $staff->pin_hash = null;
             $staff->save();
 
-            return $staff->fresh(['business', 'shift']);
+            return $staff->fresh(['business', 'shift', 'location']);
         }
 
         if ($staff->pin_hash !== null) {
@@ -104,7 +108,7 @@ class StaffService
         $staff->pin_hash = Hash::make($pin);
         $staff->save();
 
-        return $staff->fresh(['business', 'shift']);
+        return $staff->fresh(['business', 'shift', 'location']);
     }
 
     public function verifyPin(Staff $staff, string $pin): bool
@@ -150,7 +154,7 @@ class StaffService
     {
         $staff->update(['shift_id' => $shiftId]);
 
-        return $staff->fresh(['business', 'shift']);
+        return $staff->fresh(['business', 'shift', 'location']);
     }
 
     public function generateStaffCode(Business $business): string

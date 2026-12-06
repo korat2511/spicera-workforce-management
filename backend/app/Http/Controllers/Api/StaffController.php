@@ -28,6 +28,7 @@ class StaffController extends Controller
             'search' => $request->query('search'),
             'status' => $request->query('status'),
             'employment_type' => $request->query('employment_type'),
+            'location_id' => $request->query('location_id'),
             'per_page' => $request->query('per_page'),
         ]);
 

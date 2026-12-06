@@ -28,7 +28,7 @@ class AttendanceRecord {
 
   final int id;
 
-  /// 'check_in' or 'check_out'.
+  /// 'check_in', 'check_out', 'break_start' or 'break_end'.
   final String type;
 
   /// UTC instant — call `.toLocal()` before formatting for display.
@@ -44,4 +44,6 @@ class AttendanceRecord {
   final String? shiftName;
 
   bool get isCheckIn => type == 'check_in';
+  bool get isBreakStart => type == 'break_start';
+  bool get isBreakEnd => type == 'break_end';
 }

@@ -12,6 +12,7 @@ class StaffApiService {
     String? search,
     String? status,
     String? employmentType,
+    int? locationId,
     int page = 1,
     int perPage = 20,
   }) async {
@@ -21,6 +22,7 @@ class StaffApiService {
       if (search != null && search.isNotEmpty) 'search': search,
       'status': ?status,
       'employment_type': ?employmentType,
+      if (locationId != null) 'location_id': '$locationId',
     };
 
     final path = Uri(path: '/staff', queryParameters: query).toString();
@@ -36,6 +38,7 @@ class StaffApiService {
   }
 
   Future<Staff> createStaff({
+    required int locationId,
     required String firstName,
     required String lastName,
     required String phone,
@@ -61,6 +64,7 @@ class StaffApiService {
     File? profilePhoto,
   }) async {
     final fields = <String, String>{
+      'location_id': '$locationId',
       'first_name': firstName,
       'last_name': lastName,
       'phone': phone,
@@ -102,6 +106,7 @@ class StaffApiService {
 
   Future<Staff> updateStaff({
     required int staffId,
+    required int locationId,
     required String firstName,
     required String lastName,
     required String phone,
@@ -119,6 +124,7 @@ class StaffApiService {
     String? jobTitle,
   }) async {
     final body = <String, dynamic>{
+      'location_id': locationId,
       'first_name': firstName,
       'last_name': lastName,
       'phone': phone,

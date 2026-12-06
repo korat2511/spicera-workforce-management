@@ -21,12 +21,31 @@ class AttendanceApiService {
     return AttendanceRecord.fromJson(response['data'] as Map<String, dynamic>);
   }
 
+  Future<AttendanceRecord> breakStart({required String pin}) async {
+    final response = await ApiClient.postJson(
+      path: '/attendance/break/start',
+      body: {'pin': pin},
+    );
+
+    return AttendanceRecord.fromJson(response['data'] as Map<String, dynamic>);
+  }
+
+  Future<AttendanceRecord> breakEnd({required String pin}) async {
+    final response = await ApiClient.postJson(
+      path: '/attendance/break/end',
+      body: {'pin': pin},
+    );
+
+    return AttendanceRecord.fromJson(response['data'] as Map<String, dynamic>);
+  }
+
   Future<List<AttendanceRecord>> list({
     String? search,
     String? status,
     int? staffId,
     DateTime? dateFrom,
     DateTime? dateTo,
+    int? locationId,
     int perPage = 100,
   }) async {
     final query = <String, String>{
@@ -36,6 +55,7 @@ class AttendanceApiService {
       if (staffId != null) 'staff_id': '$staffId',
       if (dateFrom != null) 'date_from': DateTimeUtils.toApiDate(dateFrom),
       if (dateTo != null) 'date_to': DateTimeUtils.toApiDate(dateTo),
+      if (locationId != null) 'location_id': '$locationId',
     };
 
     final path = Uri(path: '/attendance', queryParameters: query).toString();

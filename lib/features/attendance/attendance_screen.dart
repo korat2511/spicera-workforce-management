@@ -7,6 +7,8 @@ import '../../core/constants/app_typography.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/utils/date_time_utils.dart';
 import '../../core/utils/responsive_utils.dart';
+import '../locations/data/location_api_service.dart';
+import '../locations/data/location_model.dart';
 import '../staff/data/shift_model.dart';
 import '../staff/data/staff_api_service.dart';
 import '../staff/data/staff_model.dart';
@@ -15,6 +17,8 @@ import 'data/attendance_record_model.dart';
 
 const int _rosterStaffFlex = 40;
 const int _rosterTimeFlex = 22;
+const int _rosterHoursFlex = 18;
+const int _rosterBreakFlex = 18;
 const int _rosterStatusFlex = 22;
 const int _rosterActionFlex = 15;
 const double _rosterMidGap = AppSpacing.md;
@@ -65,6 +69,7 @@ class AttendanceScreen extends StatefulWidget {
 class _AttendanceScreenState extends State<AttendanceScreen> {
   final _apiService = const AttendanceApiService();
   final _staffApiService = const StaffApiService();
+  final _locationApiService = const LocationApiService();
   final _searchController = TextEditingController();
   final _dateScrollController = ScrollController();
 
@@ -74,6 +79,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   List<Staff> _activeStaff = [];
   bool _isLoadingStaff = true;
+
+  List<Location> _locations = [];
+  int? _locationFilter;
 
   DateTime _selectedDate = _dateOnly(DateTime.now());
   String? _statusFilter;
@@ -85,6 +93,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     super.initState();
     _loadStaff();
     _load();
+    _loadLocations();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_dateScrollController.hasClients) {
         _dateScrollController.jumpTo(
@@ -92,6 +101,22 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         );
       }
     });
+  }
+
+  Future<void> _loadLocations() async {
+    try {
+      final locations = await _locationApiService.getLocations();
+      if (!mounted) return;
+      setState(() => _locations = locations);
+    } catch (_) {
+      // The location filter is a convenience — leave it unavailable on failure.
+    }
+  }
+
+  void _onLocationFilterChanged(int? locationId) {
+    setState(() => _locationFilter = locationId);
+    _loadStaff();
+    _load();
   }
 
   @override
@@ -105,6 +130,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     try {
       final page = await _staffApiService.getStaffList(
         status: 'active',
+        locationId: _locationFilter,
         perPage: 100,
       );
       if (!mounted) return;
@@ -131,6 +157,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         status: searching ? _statusFilter : null,
         dateFrom: searching ? null : _selectedDate,
         dateTo: searching ? null : _selectedDate,
+        locationId: _locationFilter,
       );
       if (!mounted) return;
       setState(() {
@@ -152,13 +179,21 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     }
   }
 
-  AttendanceRecord? _findRecord(String staffCode, bool isCheckIn) {
+  AttendanceRecord? _findRecord(String staffCode, String type) {
     for (final record in _records) {
-      if (record.staffCode == staffCode && record.isCheckIn == isCheckIn) {
+      if (record.staffCode == staffCode && record.type == type) {
         return record;
       }
     }
     return null;
+  }
+
+  List<AttendanceRecord> _recordsForStaff(String staffCode) {
+    final records = _records
+        .where((record) => record.staffCode == staffCode)
+        .toList();
+    records.sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
+    return records;
   }
 
   void _selectDate(DateTime date) {
@@ -310,6 +345,28 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 ),
               ),
             ),
+            if (_locations.length > 1) ...[
+              const SizedBox(width: AppSpacing.sm),
+              DropdownButtonHideUnderline(
+                child: DropdownButton<int?>(
+                  value: _locationFilter,
+                  borderRadius: BorderRadius.circular(AppRadius.base),
+                  hint: const Text('All Locations'),
+                  items: [
+                    const DropdownMenuItem(
+                      value: null,
+                      child: Text('All Locations'),
+                    ),
+                    for (final location in _locations)
+                      DropdownMenuItem(
+                        value: location.id,
+                        child: Text(location.name),
+                      ),
+                  ],
+                  onChanged: _onLocationFilterChanged,
+                ),
+              ),
+            ],
             const SizedBox(width: AppSpacing.sm),
             DropdownButtonHideUnderline(
               child: DropdownButton<String?>(
@@ -327,6 +384,10 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                   DropdownMenuItem(
                     value: 'overtime',
                     child: Text('Overtime'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'on_break',
+                    child: Text('On Break'),
                   ),
                 ],
                 onChanged: (value) {
@@ -426,8 +487,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             name: staff.fullName,
             code: staff.staffCode,
             shift: staff.shift,
-            checkIn: _findRecord(staff.staffCode, true),
-            checkOut: _findRecord(staff.staffCode, false),
+            checkIn: _findRecord(staff.staffCode, 'check_in'),
+            checkOut: _findRecord(staff.staffCode, 'check_out'),
+            allRecords: _recordsForStaff(staff.staffCode),
           ),
         )
         .toList();
@@ -524,20 +586,23 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       byStaffCode.putIfAbsent(record.staffCode, () => []).add(record);
     }
 
-    AttendanceRecord? firstOfType(List<AttendanceRecord> records, bool isCheckIn) {
+    AttendanceRecord? firstOfType(List<AttendanceRecord> records, String type) {
       for (final record in records) {
-        if (record.isCheckIn == isCheckIn) return record;
+        if (record.type == type) return record;
       }
       return null;
     }
 
     return byStaffCode.values.map((staffRecords) {
       final first = staffRecords.first;
+      final sorted = staffRecords.toList()
+        ..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
       return _RosterRow(
         name: first.staffFullName,
         code: first.staffCode,
-        checkIn: firstOfType(staffRecords, true),
-        checkOut: firstOfType(staffRecords, false),
+        checkIn: firstOfType(staffRecords, 'check_in'),
+        checkOut: firstOfType(staffRecords, 'check_out'),
+        allRecords: sorted,
       );
     }).toList();
   }
@@ -702,6 +767,11 @@ class _StatusChip extends StatelessWidget {
         AppColors.onDutyBackground,
         AppColors.onDutyText,
       ),
+      'on_break' => (
+        'On Break',
+        AppColors.tertiary.withValues(alpha: 0.15),
+        AppColors.tertiary,
+      ),
       _ => ('On Time', AppColors.onDutyBackground, AppColors.onDutyText),
     };
 
@@ -730,6 +800,7 @@ class _RosterRow {
     this.shift,
     this.checkIn,
     this.checkOut,
+    this.allRecords = const [],
   });
 
   final String name;
@@ -743,8 +814,16 @@ class _RosterRow {
   final AttendanceRecord? checkIn;
   final AttendanceRecord? checkOut;
 
+  /// Every one of today's records for this staff member, chronological —
+  /// used to detect break state/duration without disturbing the
+  /// first-check-in/first-check-out pairing above.
+  final List<AttendanceRecord> allRecords;
+
+  bool get isOnBreak => allRecords.isNotEmpty && allRecords.last.isBreakStart;
+
   String get status {
     if (checkIn == null) return 'not_checked_in';
+    if (isOnBreak) return 'on_break';
     if (checkIn!.status == 'late') return 'late';
     if (checkOut == null) return 'currently_working';
     if (checkOut!.status == 'early_leave') return 'early_leave';
@@ -788,6 +867,39 @@ class _RosterRow {
     final outDate = _dateOnly(checkOut!.recordedAt.toLocal());
     final offset = outDate.difference(inDate).inDays;
     return offset > 0 ? offset : null;
+  }
+
+  /// Time worked between check-in and check-out, e.g. "8h 3m". Null until
+  /// the staff member has actually punched out.
+  String? get totalHoursLabel {
+    if (checkIn == null || checkOut == null) return null;
+    final diff = checkOut!.recordedAt.difference(checkIn!.recordedAt);
+    return diff.inMinutes > 0 ? _formatDuration(diff) : null;
+  }
+
+  /// Total break time taken today, e.g. "15m". Sums every completed
+  /// break_start→break_end pair, plus the time elapsed so far if currently
+  /// on an open break. Null when there were no breaks today.
+  String? get breakTimeLabel {
+    if (allRecords.isEmpty) return null;
+
+    var total = Duration.zero;
+    DateTime? openBreakStart;
+
+    for (final record in allRecords) {
+      if (record.isBreakStart) {
+        openBreakStart = record.recordedAt;
+      } else if (record.isBreakEnd && openBreakStart != null) {
+        total += record.recordedAt.difference(openBreakStart);
+        openBreakStart = null;
+      }
+    }
+
+    if (openBreakStart != null) {
+      total += DateTime.now().toUtc().difference(openBreakStart);
+    }
+
+    return total.inMinutes > 0 ? _formatDuration(total) : null;
   }
 }
 
@@ -855,6 +967,28 @@ class _RosterTable extends StatelessWidget {
             flex: _rosterTimeFlex,
             child: Text(
               'CHECK OUT',
+              textAlign: TextAlign.center,
+              style: style,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: _rosterMidGap),
+          Expanded(
+            flex: _rosterHoursFlex,
+            child: Text(
+              'TOTAL HOURS',
+              textAlign: TextAlign.center,
+              style: style,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: _rosterMidGap),
+          Expanded(
+            flex: _rosterBreakFlex,
+            child: Text(
+              'BREAK TIME',
               textAlign: TextAlign.center,
               style: style,
               maxLines: 1,
@@ -1028,6 +1162,38 @@ class _RosterTableRow extends StatelessWidget {
                         ],
                       ),
                     ),
+            ),
+          ),
+          const SizedBox(width: _rosterMidGap),
+          Expanded(
+            flex: _rosterHoursFlex,
+            child: Center(
+              child: Text(
+                row.totalHoursLabel ?? '—',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.labelLg(
+                  color: row.totalHoursLabel == null
+                      ? AppColors.textMuted
+                      : AppColors.textPrimary,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: _rosterMidGap),
+          Expanded(
+            flex: _rosterBreakFlex,
+            child: Center(
+              child: Text(
+                row.breakTimeLabel ?? '—',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.labelLg(
+                  color: row.breakTimeLabel == null
+                      ? AppColors.textMuted
+                      : AppColors.textPrimary,
+                ),
+              ),
             ),
           ),
           const SizedBox(width: _rosterMidGap),

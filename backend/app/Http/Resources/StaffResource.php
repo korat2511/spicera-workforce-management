@@ -51,6 +51,7 @@ class StaffResource extends JsonResource
             'notes' => $this->notes,
             'pin_set' => $this->pin_hash !== null,
             'shift' => $this->whenLoaded('shift', fn () => $this->shift ? new ShiftResource($this->shift) : null),
+            'location' => $this->whenLoaded('location', fn () => $this->location ? new LocationResource($this->location) : null),
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];
