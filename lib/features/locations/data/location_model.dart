@@ -1,3 +1,9 @@
+/// Sentinel `location_id` filter value meaning "staff assigned to 2+
+/// locations" — mirrors `Location::MULTI_FILTER_ID` on the backend. Never
+/// collides with a real location id, since those are auto-increment
+/// starting at 1.
+const int multiLocationFilterId = -1;
+
 class Location {
   const Location({
     required this.id,

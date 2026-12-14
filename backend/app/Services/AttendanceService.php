@@ -5,11 +5,13 @@ namespace App\Services;
 use App\Models\AttendanceRecord;
 use App\Models\Business;
 use App\Models\KioskDevice;
+use App\Models\Location;
 use App\Models\Staff;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 
@@ -32,7 +34,10 @@ class AttendanceService
         return Staff::where('business_id', $business->id)
             ->where('status', 'active')
             ->whereNotNull('pin_hash')
-            ->when($locationId !== null, fn ($query) => $query->where('location_id', $locationId))
+            ->when(
+                $locationId !== null,
+                fn ($query) => $query->whereHas('locations', fn ($q) => $q->where('locations.id', $locationId)),
+            )
             ->get()
             ->first(fn (Staff $staff): bool => Hash::check($pin, $staff->pin_hash));
     }
@@ -104,6 +109,59 @@ class AttendanceService
         }
 
         return $this->createBreakRecord($business, $staff, $device, AttendanceRecord::TYPE_BREAK_END, $now);
+    }
+
+    /**
+     * Admin-entered check-out, for a staff member whose session was left
+     * open — either a past day with no check-out at all ("Missed Punch
+     * Out"), or today's still-active session ("Currently Working"/"On
+     * Break"). Finds the most recent record at or before $checkoutAt that
+     * isn't already a check-out and closes it; if that record is an open
+     * break, the break is closed first so break-time totals elsewhere
+     * (roster, monthly report) stay consistent.
+     */
+    public function adminCheckout(Business $business, Staff $staff, CarbonImmutable $checkoutAt): AttendanceRecord
+    {
+        $session = AttendanceRecord::where('business_id', $business->id)
+            ->where('staff_id', $staff->id)
+            ->where('recorded_at', '<=', $checkoutAt->utc())
+            ->orderByDesc('recorded_at')
+            ->first();
+
+        if ($session === null || $session->type === AttendanceRecord::TYPE_CHECK_OUT) {
+            throw ValidationException::withMessages([
+                'recorded_at' => ['There is no open check-in to close for this staff member.'],
+            ]);
+        }
+
+        if ($checkoutAt->lessThanOrEqualTo($session->recorded_at)) {
+            throw ValidationException::withMessages([
+                'recorded_at' => ['Check-out time must be after the check-in time.'],
+            ]);
+        }
+
+        if ($checkoutAt->greaterThan(CarbonImmutable::now($business->timezone ?? 'UTC'))) {
+            throw ValidationException::withMessages([
+                'recorded_at' => ['Check-out time cannot be in the future.'],
+            ]);
+        }
+
+        return DB::transaction(function () use ($business, $staff, $session, $checkoutAt): AttendanceRecord {
+            if ($session->type === AttendanceRecord::TYPE_BREAK_START) {
+                $this->createBreakRecord($business, $staff, null, AttendanceRecord::TYPE_BREAK_END, $checkoutAt);
+            }
+
+            return AttendanceRecord::create([
+                'business_id' => $business->id,
+                'staff_id' => $staff->id,
+                'shift_id' => $staff->shift_id,
+                'kiosk_device_id' => null,
+                'type' => AttendanceRecord::TYPE_CHECK_OUT,
+                'recorded_at' => $checkoutAt->utc(),
+                'photo_path' => null,
+                'status' => $this->determineStatus(AttendanceRecord::TYPE_CHECK_OUT, $staff, $checkoutAt),
+            ])->load(['staff', 'shift']);
+        });
     }
 
     private function createBreakRecord(Business $business, Staff $staff, ?KioskDevice $device, string $type, CarbonImmutable $now): AttendanceRecord
@@ -208,8 +266,19 @@ class AttendanceService
         }
 
         if (! empty($filters['location_id'])) {
-            $locationId = $filters['location_id'];
-            $query->whereHas('staff', fn ($q) => $q->where('location_id', $locationId));
+            $locationId = (int) $filters['location_id'];
+            if ($locationId === Location::MULTI_FILTER_ID) {
+                // Punches made by staff who work both locations, regardless
+                // of which device they actually punched at.
+                $query->whereHas('staff', fn ($q) => $q->has('locations', '>=', 2));
+            } else {
+                // Filters by where the punch was actually recorded (the kiosk
+                // device's location), not the staff member's assigned
+                // location(s) — a multi-location staff member's attendance
+                // history should only show up under the location they
+                // actually punched at.
+                $query->whereHas('kioskDevice', fn ($q) => $q->where('location_id', $locationId));
+            }
         }
 
         if (! empty($filters['status'])) {

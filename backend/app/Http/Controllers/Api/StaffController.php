@@ -6,19 +6,25 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\AssignStaffShiftRequest;
 use App\Http\Requests\ChangeStaffStatusRequest;
 use App\Http\Requests\SetStaffPinRequest;
+use App\Http\Requests\StaffMonthlyReportRequest;
 use App\Http\Requests\StoreStaffRequest;
 use App\Http\Requests\UpdateStaffRequest;
 use App\Http\Requests\VerifyStaffPinRequest;
 use App\Http\Resources\StaffResource;
+use App\Services\StaffReportService;
 use App\Services\StaffService;
 use App\Support\ApiResponse;
 use App\Support\BusinessContext;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class StaffController extends Controller
 {
-    public function __construct(private readonly StaffService $staffService) {}
+    public function __construct(
+        private readonly StaffService $staffService,
+        private readonly StaffReportService $staffReportService,
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -98,5 +104,16 @@ class StaffController extends Controller
         $staff = $this->staffService->assignShift($staff, $request->validated('shift_id'));
 
         return ApiResponse::success(new StaffResource($staff), 'Shift assigned successfully');
+    }
+
+    public function monthlyReport(StaffMonthlyReportRequest $request, int $id): JsonResponse
+    {
+        $business = BusinessContext::resolve();
+        $staff = $this->staffService->find($business, $id);
+        $monthStart = CarbonImmutable::createFromFormat('Y-m-d', $request->validated('month').'-01', $business->timezone ?? 'UTC');
+
+        $report = $this->staffReportService->monthlyReport($business, $staff, $monthStart);
+
+        return ApiResponse::success($report, 'Monthly report retrieved successfully');
     }
 }

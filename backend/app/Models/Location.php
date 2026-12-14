@@ -6,12 +6,20 @@ use Database\Factories\LocationFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Location extends Model
 {
     /** @use HasFactory<LocationFactory> */
     use HasFactory;
+
+    /**
+     * Sentinel `location_id` filter value meaning "staff assigned to 2+
+     * locations" — never collides with a real id, since those are
+     * auto-increment starting at 1.
+     */
+    public const MULTI_FILTER_ID = -1;
 
     protected $fillable = [
         'business_id',
@@ -28,9 +36,9 @@ class Location extends Model
         return $this->belongsTo(Business::class);
     }
 
-    public function staff(): HasMany
+    public function staff(): BelongsToMany
     {
-        return $this->hasMany(Staff::class);
+        return $this->belongsToMany(Staff::class);
     }
 
     public function kioskDevices(): HasMany

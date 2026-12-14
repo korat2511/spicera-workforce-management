@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Staff extends Model
@@ -16,7 +17,6 @@ class Staff extends Model
 
     protected $fillable = [
         'business_id',
-        'location_id',
         'staff_code',
         'first_name',
         'last_name',
@@ -70,9 +70,9 @@ class Staff extends Model
         return $this->belongsTo(Business::class);
     }
 
-    public function location(): BelongsTo
+    public function locations(): BelongsToMany
     {
-        return $this->belongsTo(Location::class);
+        return $this->belongsToMany(Location::class);
     }
 
     public function shift(): BelongsTo

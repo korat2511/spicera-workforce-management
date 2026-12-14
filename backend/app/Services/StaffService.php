@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Business;
+use App\Models\Location;
 use App\Models\Staff;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
@@ -13,10 +14,14 @@ class StaffService
 {
     /**
      * @param  array{search?: ?string, status?: ?string, employment_type?: ?string, location_id?: ?int, per_page?: ?int}  $filters
+     *
+     * Note: location_id filters to staff ASSIGNED to that location (they
+     * may also be assigned to others) — distinct from AttendanceService's
+     * location filter, which filters by where a punch actually happened.
      */
     public function list(Business $business, array $filters): LengthAwarePaginator
     {
-        $query = Staff::query()->with(['business', 'shift', 'location'])->where('business_id', $business->id);
+        $query = Staff::query()->with(['business', 'shift', 'locations'])->where('business_id', $business->id);
 
         if (! empty($filters['search'])) {
             $search = $filters['search'];
@@ -37,7 +42,12 @@ class StaffService
         }
 
         if (! empty($filters['location_id'])) {
-            $query->where('location_id', $filters['location_id']);
+            $locationId = (int) $filters['location_id'];
+            if ($locationId === Location::MULTI_FILTER_ID) {
+                $query->has('locations', '>=', 2);
+            } else {
+                $query->whereHas('locations', fn ($q) => $q->where('locations.id', $locationId));
+            }
         }
 
         $perPage = min((int) ($filters['per_page'] ?? 15), 100);
@@ -47,7 +57,7 @@ class StaffService
 
     public function find(Business $business, int $id): Staff
     {
-        return Staff::with(['business', 'shift', 'location'])->where('business_id', $business->id)->findOrFail($id);
+        return Staff::with(['business', 'shift', 'locations'])->where('business_id', $business->id)->findOrFail($id);
     }
 
     /**
@@ -56,6 +66,9 @@ class StaffService
     public function create(Business $business, array $data): Staff
     {
         return DB::transaction(function () use ($business, $data): Staff {
+            $locationIds = $data['location_ids'];
+            unset($data['location_ids']);
+
             $data['business_id'] = $business->id;
             $data['phone'] = $this->normalizeAustralianPhone($data['phone']);
             $data['status'] = 'active';
@@ -63,7 +76,10 @@ class StaffService
             $data['overtime_rate_type'] = $data['overtime_rate_type'] ?? 'not_eligible';
             $data = $this->normalizeOvertimeFields($data);
 
-            return Staff::create($data)->load(['business', 'shift', 'location']);
+            $staff = Staff::create($data);
+            $staff->locations()->sync($locationIds);
+
+            return $staff->load(['business', 'shift', 'locations']);
         });
     }
 
@@ -72,6 +88,9 @@ class StaffService
      */
     public function update(Staff $staff, array $data): Staff
     {
+        $locationIds = $data['location_ids'] ?? null;
+        unset($data['location_ids']);
+
         if (array_key_exists('phone', $data)) {
             $data['phone'] = $this->normalizeAustralianPhone($data['phone']);
         }
@@ -80,14 +99,18 @@ class StaffService
 
         $staff->fill($data)->save();
 
-        return $staff->fresh(['business', 'shift', 'location']);
+        if ($locationIds !== null) {
+            $staff->locations()->sync($locationIds);
+        }
+
+        return $staff->fresh(['business', 'shift', 'locations']);
     }
 
     public function changeStatus(Staff $staff, string $status): Staff
     {
         $staff->update(['status' => $status]);
 
-        return $staff->fresh(['business', 'shift', 'location']);
+        return $staff->fresh(['business', 'shift', 'locations']);
     }
 
     public function setPin(Staff $staff, ?string $pin, ?string $currentPin = null): Staff
@@ -96,7 +119,7 @@ class StaffService
             $staff->pin_hash = null;
             $staff->save();
 
-            return $staff->fresh(['business', 'shift', 'location']);
+            return $staff->fresh(['business', 'shift', 'locations']);
         }
 
         if ($staff->pin_hash !== null) {
@@ -108,7 +131,7 @@ class StaffService
         $staff->pin_hash = Hash::make($pin);
         $staff->save();
 
-        return $staff->fresh(['business', 'shift', 'location']);
+        return $staff->fresh(['business', 'shift', 'locations']);
     }
 
     public function verifyPin(Staff $staff, string $pin): bool
@@ -154,7 +177,7 @@ class StaffService
     {
         $staff->update(['shift_id' => $shiftId]);
 
-        return $staff->fresh(['business', 'shift', 'location']);
+        return $staff->fresh(['business', 'shift', 'locations']);
     }
 
     public function generateStaffCode(Business $business): string

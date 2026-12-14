@@ -2,7 +2,7 @@ name: staff_attendance
 description: "Spicera Workforce - staff attendance and payroll management."
 publish_to: 'none'
 
-version: 1.0.1+2
+version: 1.0.4+4
 
 environment:
   sdk: ^3.11.5
@@ -20,12 +20,21 @@ dependencies:
   shared_preferences: ^2.5.6
   device_info_plus: ^11.3.0
   camera: ^0.11.3
+  pdf: ^3.11.3
+  printing: ^5.14.2
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
 
   flutter_lints: ^6.0.0
+
+# pdf 3.12.0 constrains archive to <4.1.0, but printing pulls in image
+# 4.11.0+ which calls an archive API only added in 4.1+ — a broken
+# transitive combo. Pin image back to the last version that doesn't need
+# it, which is still compatible with archive <4.1.0.
+dependency_overrides:
+  image: 4.5.4
 
 flutter:
   uses-material-design: true

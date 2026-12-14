@@ -17,6 +17,7 @@ import 'data/staff_api_service.dart';
 import 'data/staff_model.dart';
 import 'edit_staff_screen.dart';
 import 'staff_attendance_calendar_screen.dart';
+import 'staff_monthly_report_screen.dart';
 
 /// Hardcoded admin verification PIN, gating PIN reset/change. Temporary —
 /// will move to a real per-business admin credential later.
@@ -240,6 +241,13 @@ class _StaffProfileScreenState extends State<StaffProfileScreen> {
     setState(() => _staff = updated);
   }
 
+  void _goToMonthlyReport() {
+    NavigationUtils.push(
+      StaffMonthlyReportScreen(staff: _staff),
+      context: context,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isActive = _staff.status == 'active';
@@ -280,8 +288,8 @@ class _StaffProfileScreenState extends State<StaffProfileScreen> {
           rows: [
             _InfoRow(
               icon: Icons.storefront_outlined,
-              label: 'Location',
-              value: _staff.locationName ?? 'Not set',
+              label: 'Locations',
+              value: _staff.locations.isEmpty ? 'Not set' : _staff.locationNames,
             ),
             _InfoRow(
               icon: Icons.badge_outlined,
@@ -401,6 +409,15 @@ class _StaffProfileScreenState extends State<StaffProfileScreen> {
         ),
         const SizedBox(height: AppSpacing.lg),
         const Divider(height: 1),
+        const SizedBox(height: AppSpacing.lg),
+        OutlinedButton.icon(
+          onPressed: _goToMonthlyReport,
+          icon: const Icon(Icons.bar_chart_outlined),
+          label: const Text('Monthly Report'),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(44),
+          ),
+        ),
         const SizedBox(height: AppSpacing.lg),
         StaffAttendanceCalendar(staff: _staff),
       ],

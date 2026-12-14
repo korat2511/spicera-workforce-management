@@ -130,7 +130,7 @@ class StaffApiTest extends TestCase
         $this->postJson('/api/v1/staff', [])
             ->assertStatus(422)
             ->assertJsonPath('success', false)
-            ->assertJsonValidationErrors(['location_id', 'first_name', 'last_name', 'phone', 'employment_type', 'joining_date', 'salary_type', 'salary_rate']);
+            ->assertJsonValidationErrors(['location_ids', 'first_name', 'last_name', 'phone', 'employment_type', 'joining_date', 'salary_type', 'salary_rate']);
     }
 
     public function test_it_rejects_a_location_belonging_to_another_business(): void
@@ -138,21 +138,59 @@ class StaffApiTest extends TestCase
         $otherBusiness = Business::factory()->create();
         $otherLocation = Location::factory()->for($otherBusiness)->create();
 
-        $payload = $this->validStaffPayload(['location_id' => $otherLocation->id]);
+        $payload = $this->validStaffPayload(['location_ids' => [$otherLocation->id]]);
 
         $this->postJson('/api/v1/staff', $payload)
             ->assertStatus(422)
-            ->assertJsonValidationErrors(['location_id']);
+            ->assertJsonValidationErrors(['location_ids.0']);
     }
 
-    public function test_it_includes_the_nested_location_on_a_staff_member(): void
+    public function test_it_rejects_an_empty_location_ids_array(): void
+    {
+        $payload = $this->validStaffPayload(['location_ids' => []]);
+
+        $this->postJson('/api/v1/staff', $payload)
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['location_ids']);
+    }
+
+    public function test_it_includes_the_nested_locations_on_a_staff_member(): void
     {
         $payload = $this->validStaffPayload();
 
         $this->postJson('/api/v1/staff', $payload)
             ->assertCreated()
-            ->assertJsonPath('data.location.id', $this->location->id)
-            ->assertJsonPath('data.location.name', $this->location->name);
+            ->assertJsonCount(1, 'data.locations')
+            ->assertJsonPath('data.locations.0.id', $this->location->id)
+            ->assertJsonPath('data.locations.0.name', $this->location->name);
+    }
+
+    public function test_it_assigns_a_staff_member_to_multiple_locations(): void
+    {
+        $secondLocation = Location::factory()->for($this->business)->create();
+        $payload = $this->validStaffPayload([
+            'location_ids' => [$this->location->id, $secondLocation->id],
+        ]);
+
+        $this->postJson('/api/v1/staff', $payload)
+            ->assertCreated()
+            ->assertJsonCount(2, 'data.locations');
+    }
+
+    public function test_both_locations_filter_matches_only_staff_assigned_to_2_or_more_locations(): void
+    {
+        $secondLocation = Location::factory()->for($this->business)->create();
+
+        $multiLocationStaff = Staff::factory()->for($this->business)->create();
+        $multiLocationStaff->locations()->attach([$this->location->id, $secondLocation->id]);
+
+        $singleLocationStaff = Staff::factory()->for($this->business)->create();
+        $singleLocationStaff->locations()->attach($this->location->id);
+
+        $this->getJson('/api/v1/staff?location_id=-1')
+            ->assertOk()
+            ->assertJsonCount(1, 'data.staff')
+            ->assertJsonPath('data.staff.0.id', $multiLocationStaff->id);
     }
 
     public function test_it_rejects_an_invalid_australian_phone_number(): void
@@ -554,7 +592,7 @@ class StaffApiTest extends TestCase
     private function validStaffPayload(array $overrides = []): array
     {
         return array_merge([
-            'location_id' => $this->location->id,
+            'location_ids' => [$this->location->id],
             'first_name' => 'John',
             'last_name' => 'Smith',
             'phone' => '0412345678',

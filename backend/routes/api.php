@@ -38,6 +38,8 @@ Route::prefix('v1')->group(function (): void {
             Route::patch('/{id}/pin', [StaffController::class, 'setPin']);
             Route::post('/{id}/pin/verify', [StaffController::class, 'verifyPin']);
             Route::patch('/{id}/shift', [StaffController::class, 'assignShift']);
+            Route::get('/{id}/monthly-report', [StaffController::class, 'monthlyReport']);
+            Route::post('/{id}/attendance/checkout', [AttendanceController::class, 'adminCheckout']);
         });
 
         Route::prefix('locations')->group(function (): void {

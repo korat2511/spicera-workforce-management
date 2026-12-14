@@ -5,6 +5,7 @@ class AttendanceRecord {
     required this.recordedAt,
     this.status,
     this.photoUrl,
+    required this.staffId,
     required this.staffFullName,
     required this.staffCode,
     this.shiftName,
@@ -20,6 +21,7 @@ class AttendanceRecord {
       recordedAt: DateTime.parse(json['recorded_at'] as String),
       status: json['status'] as String?,
       photoUrl: json['photo_url'] as String?,
+      staffId: staff['id'] as int,
       staffFullName: staff['full_name'] as String,
       staffCode: staff['staff_code'] as String,
       shiftName: shift?['name'] as String?,
@@ -39,6 +41,7 @@ class AttendanceRecord {
   final String? status;
 
   final String? photoUrl;
+  final int staffId;
   final String staffFullName;
   final String staffCode;
   final String? shiftName;

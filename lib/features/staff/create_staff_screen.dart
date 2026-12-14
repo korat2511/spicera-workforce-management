@@ -67,7 +67,7 @@ class _CreateStaffScreenState extends State<CreateStaffScreen> {
 
   List<Location> _locations = [];
   bool _isLoadingLocations = true;
-  int? _locationId;
+  final Set<int> _locationIds = {};
 
   @override
   void initState() {
@@ -84,7 +84,6 @@ class _CreateStaffScreenState extends State<CreateStaffScreen> {
       setState(() {
         _locations = locations;
         _isLoadingLocations = false;
-        _locationId = locations.isEmpty ? null : locations.first.id;
       });
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -275,10 +274,10 @@ class _CreateStaffScreenState extends State<CreateStaffScreen> {
       return;
     }
 
-    if (_locationId == null) {
+    if (_locationIds.isEmpty) {
       SnackbarUtils.showError(
         context,
-        'Add a location before creating staff (More > Locations).',
+        'Select at least one location before creating staff.',
       );
       return;
     }
@@ -290,7 +289,7 @@ class _CreateStaffScreenState extends State<CreateStaffScreen> {
 
     try {
       final created = await _staffApiService.createStaff(
-        locationId: _locationId!,
+        locationIds: _locationIds.toList(),
         firstName: firstName,
         lastName: lastName,
         phone: '+61$phoneDigits',
@@ -447,8 +446,9 @@ class _CreateStaffScreenState extends State<CreateStaffScreen> {
               subtitle: 'Role & address',
               children: [
                 _labeledField(
-                  label: 'Location',
+                  label: 'Locations',
                   required: true,
+                  helper: 'Select every location this staff member works at',
                   field: _isLoadingLocations
                       ? const Padding(
                           padding: EdgeInsets.symmetric(
@@ -461,21 +461,23 @@ class _CreateStaffScreenState extends State<CreateStaffScreen> {
                           'No locations available. Add one from More > Locations.',
                           style: AppTypography.bodyMd(color: AppColors.error),
                         )
-                      : AppSegmentedControl(
-                          options: _locations
-                              .map((location) => location.name)
-                              .toList(),
-                          value: _locations
-                              .firstWhere(
-                                (location) => location.id == _locationId,
-                                orElse: () => _locations.first,
-                              )
-                              .name,
-                          onChanged: (name) => setState(() {
-                            _locationId = _locations
-                                .firstWhere((location) => location.name == name)
-                                .id;
-                          }),
+                      : Wrap(
+                          spacing: AppSpacing.sm,
+                          runSpacing: AppSpacing.sm,
+                          children: [
+                            for (final location in _locations)
+                              FilterChip(
+                                label: Text(location.name),
+                                selected: _locationIds.contains(location.id),
+                                onSelected: (selected) => setState(() {
+                                  if (selected) {
+                                    _locationIds.add(location.id);
+                                  } else {
+                                    _locationIds.remove(location.id);
+                                  }
+                                }),
+                              ),
+                          ],
                         ),
                 ),
                 const SizedBox(height: AppSpacing.lg),

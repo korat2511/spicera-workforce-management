@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\AdminCheckoutRequest;
 use App\Http\Requests\AttendanceBreakRequest;
 use App\Http\Requests\AttendancePunchRequest;
 use App\Http\Resources\AttendanceRecordResource;
@@ -10,15 +11,20 @@ use App\Models\Business;
 use App\Models\KioskDevice;
 use App\Models\Staff;
 use App\Services\AttendanceService;
+use App\Services\StaffService;
 use App\Support\ApiResponse;
 use App\Support\BusinessContext;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
 class AttendanceController extends Controller
 {
-    public function __construct(private readonly AttendanceService $attendanceService) {}
+    public function __construct(
+        private readonly AttendanceService $attendanceService,
+        private readonly StaffService $staffService,
+    ) {}
 
     public function punch(AttendancePunchRequest $request): JsonResponse
     {
@@ -87,5 +93,20 @@ class AttendanceController extends Controller
         ]);
 
         return ApiResponse::paginated($paginator, AttendanceRecordResource::class, 'attendance', 'Attendance records retrieved successfully');
+    }
+
+    public function adminCheckout(AdminCheckoutRequest $request, int $id): JsonResponse
+    {
+        $business = BusinessContext::resolve();
+        $staff = $this->staffService->find($business, $id);
+        $checkoutAt = CarbonImmutable::createFromFormat(
+            'Y-m-d H:i',
+            $request->validated('recorded_at'),
+            $business->timezone ?? 'UTC',
+        );
+
+        $record = $this->attendanceService->adminCheckout($business, $staff, $checkoutAt);
+
+        return ApiResponse::success(new AttendanceRecordResource($record), 'Check-out recorded successfully', 201);
     }
 }

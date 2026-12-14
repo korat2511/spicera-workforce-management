@@ -7,9 +7,9 @@ import '../../core/constants/app_typography.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/utils/date_time_utils.dart';
 import '../../core/utils/responsive_utils.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../locations/data/location_api_service.dart';
 import '../locations/data/location_model.dart';
-import '../staff/data/shift_model.dart';
 import '../staff/data/staff_api_service.dart';
 import '../staff/data/staff_model.dart';
 import 'data/attendance_api_service.dart';
@@ -30,26 +30,6 @@ bool _isSameDay(DateTime a, DateTime b) =>
 
 DateTime _dateOnly(DateTime dateTime) =>
     DateTime(dateTime.year, dateTime.month, dateTime.day);
-
-(int, int) _parseHm(String hm) {
-  final parts = hm.split(':');
-  return (int.parse(parts[0]), int.parse(parts[1]));
-}
-
-DateTime _scheduledStartOn(DateTime anchor, String startHm) {
-  final (hour, minute) = _parseHm(startHm);
-  return DateTime(anchor.year, anchor.month, anchor.day, hour, minute);
-}
-
-DateTime _scheduledEndOn(DateTime anchor, String startHm, String endHm) {
-  final start = _scheduledStartOn(anchor, startHm);
-  final (hour, minute) = _parseHm(endHm);
-  var end = DateTime(anchor.year, anchor.month, anchor.day, hour, minute);
-  if (!end.isAfter(start)) {
-    end = end.add(const Duration(days: 1));
-  }
-  return end;
-}
 
 String _formatDuration(Duration duration) {
   final hours = duration.inMinutes ~/ 60;
@@ -87,6 +67,38 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   String? _statusFilter;
 
   bool get _isSearching => _searchController.text.trim().isNotEmpty;
+
+  /// Search mode filters real backend-recorded punch statuses; roster mode
+  /// filters the roster's own computed status (see _RosterRow.status).
+  List<DropdownMenuItem<String?>> get _statusFilterItems {
+    if (_isSearching) {
+      return const [
+        DropdownMenuItem(value: null, child: Text('All Status')),
+        DropdownMenuItem(value: 'on_time', child: Text('On Time')),
+        DropdownMenuItem(value: 'late', child: Text('Late')),
+        DropdownMenuItem(value: 'early_leave', child: Text('Early Leave')),
+        DropdownMenuItem(value: 'overtime', child: Text('Overtime')),
+        DropdownMenuItem(value: 'on_break', child: Text('On Break')),
+      ];
+    }
+
+    return const [
+      DropdownMenuItem(value: null, child: Text('All Status')),
+      DropdownMenuItem(value: 'not_checked_in', child: Text('Not Checked In')),
+      DropdownMenuItem(value: 'on_break', child: Text('On Break')),
+      DropdownMenuItem(
+        value: 'currently_working',
+        child: Text('Currently Working'),
+      ),
+      DropdownMenuItem(value: 'present', child: Text('Present')),
+      DropdownMenuItem(
+        value: 'missed_punch_out',
+        child: Text('Missed Punch Out'),
+      ),
+      DropdownMenuItem(value: 'absent', child: Text('Absent')),
+      DropdownMenuItem(value: 'not_applicable', child: Text('N/A')),
+    ];
+  }
 
   @override
   void initState() {
@@ -220,9 +232,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         insetPadding: const EdgeInsets.all(AppSpacing.lg),
         child: Stack(
           children: [
-            InteractiveViewer(
-              child: Image.network(url, fit: BoxFit.contain),
-            ),
+            InteractiveViewer(child: Image.network(url, fit: BoxFit.contain)),
             Positioned(
               top: AppSpacing.sm,
               right: AppSpacing.sm,
@@ -235,6 +245,61 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         ),
       ),
     );
+  }
+
+  /// Admin-entered check-out for a row whose session was left open — a
+  /// past "Missed Punch Out" day, or ending today's still-active session
+  /// early. Collects a date + time, then closes the open session via the
+  /// new endpoint and reloads.
+  Future<void> _setCheckout(_RosterRow row) async {
+    final today = _dateOnly(DateTime.now());
+    final isToday = _isSameDay(row.viewedDate, today);
+
+    final date = await showDatePicker(
+      context: context,
+      initialDate: row.viewedDate,
+      firstDate: row.viewedDate,
+      lastDate: today,
+    );
+    if (date == null || !mounted) return;
+
+    final time = await showTimePicker(
+      context: context,
+      initialTime: isToday
+          ? TimeOfDay.now()
+          : const TimeOfDay(hour: 18, minute: 0),
+    );
+    if (time == null || !mounted) return;
+
+    final recordedAt = DateTime(
+      date.year,
+      date.month,
+      date.day,
+      time.hour,
+      time.minute,
+    );
+
+    try {
+      await _apiService.setAdminCheckout(
+        staffId: row.staffId,
+        recordedAt: recordedAt,
+      );
+      if (!mounted) return;
+      SnackbarUtils.showSuccess(context, 'Check-out recorded');
+      _load();
+    } on ApiValidationException catch (e) {
+      if (!mounted) return;
+      SnackbarUtils.showError(context, e.firstMessage);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      SnackbarUtils.showError(context, e.message);
+    } catch (_) {
+      if (!mounted) return;
+      SnackbarUtils.showError(
+        context,
+        'Could not record the check-out. Please try again.',
+      );
+    }
   }
 
   @override
@@ -357,6 +422,10 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                       value: null,
                       child: Text('All Locations'),
                     ),
+                    const DropdownMenuItem(
+                      value: multiLocationFilterId,
+                      child: Text('Both Locations'),
+                    ),
                     for (final location in _locations)
                       DropdownMenuItem(
                         value: location.id,
@@ -370,26 +439,20 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             const SizedBox(width: AppSpacing.sm),
             DropdownButtonHideUnderline(
               child: DropdownButton<String?>(
-                value: _statusFilter,
+                // Search mode filters real backend-recorded punch statuses;
+                // roster mode filters the roster's own computed status
+                // (see _RosterRow.status) — different vocabularies, so the
+                // selected value is cleared if it doesn't belong to
+                // whichever list is currently showing.
+                value:
+                    _statusFilterItems.any(
+                      (item) => item.value == _statusFilter,
+                    )
+                    ? _statusFilter
+                    : null,
                 borderRadius: BorderRadius.circular(AppRadius.base),
                 hint: const Text('All Status'),
-                items: const [
-                  DropdownMenuItem(value: null, child: Text('All Status')),
-                  DropdownMenuItem(value: 'on_time', child: Text('On Time')),
-                  DropdownMenuItem(value: 'late', child: Text('Late')),
-                  DropdownMenuItem(
-                    value: 'early_leave',
-                    child: Text('Early Leave'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'overtime',
-                    child: Text('Overtime'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'on_break',
-                    child: Text('On Break'),
-                  ),
-                ],
+                items: _statusFilterItems,
                 onChanged: (value) {
                   setState(() => _statusFilter = value);
                   _load();
@@ -484,9 +547,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     var rows = _activeStaff
         .map(
           (staff) => _RosterRow(
+            staffId: staff.id,
             name: staff.fullName,
             code: staff.staffCode,
-            shift: staff.shift,
+            viewedDate: _selectedDate,
+            joiningDate: DateTime.parse(staff.joiningDate),
             checkIn: _findRecord(staff.staffCode, 'check_in'),
             checkOut: _findRecord(staff.staffCode, 'check_out'),
             allRecords: _recordsForStaff(staff.staffCode),
@@ -519,7 +584,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       );
     }
 
-    return _RosterTable(rows: rows, onViewPhoto: _viewPhoto);
+    return _RosterTable(
+      rows: rows,
+      onViewPhoto: _viewPhoto,
+      onSetCheckout: _setCheckout,
+    );
   }
 
   Widget _buildSearchResults(BuildContext context) {
@@ -571,6 +640,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             child: _RosterTable(
               rows: _pairRecordsByStaff(entry.value),
               onViewPhoto: _viewPhoto,
+              onSetCheckout: _setCheckout,
             ),
           ),
         ],
@@ -598,8 +668,10 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       final sorted = staffRecords.toList()
         ..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
       return _RosterRow(
+        staffId: first.staffId,
         name: first.staffFullName,
         code: first.staffCode,
+        viewedDate: first.recordedAt.toLocal(),
         checkIn: firstOfType(staffRecords, 'check_in'),
         checkOut: firstOfType(staffRecords, 'check_out'),
         allRecords: sorted,
@@ -736,43 +808,41 @@ class _DateChip extends StatelessWidget {
   }
 }
 
-
 class _StatusChip extends StatelessWidget {
-  const _StatusChip({required this.status, this.duration});
+  const _StatusChip({required this.status});
 
   final String status;
-  final String? duration;
 
   @override
   Widget build(BuildContext context) {
     final (label, background, textColor) = switch (status) {
-      'late' => ('Late', AppColors.breakBackground, AppColors.breakText),
-      'early_leave' => (
-        'Early Leave',
-        AppColors.errorContainer,
-        AppColors.onErrorContainer,
-      ),
-      'overtime' => (
-        'Overtime',
-        AppColors.secondaryButtonBackground,
-        AppColors.secondaryButtonText,
-      ),
       'not_checked_in' => (
         'Not Checked In',
         AppColors.offDutyBackground,
         AppColors.offDutyText,
-      ),
-      'currently_working' => (
-        'Currently Working',
-        AppColors.onDutyBackground,
-        AppColors.onDutyText,
       ),
       'on_break' => (
         'On Break',
         AppColors.tertiary.withValues(alpha: 0.15),
         AppColors.tertiary,
       ),
-      _ => ('On Time', AppColors.onDutyBackground, AppColors.onDutyText),
+      'currently_working' => (
+        'Currently Working',
+        AppColors.onDutyBackground,
+        AppColors.onDutyText,
+      ),
+      'missed_punch_out' => (
+        'Missed Punch Out',
+        AppColors.breakBackground,
+        AppColors.breakText,
+      ),
+      'absent' => (
+        'Absent',
+        AppColors.errorContainer,
+        AppColors.onErrorContainer,
+      ),
+      'not_applicable' => ('N/A', AppColors.surfaceInput, AppColors.textMuted),
+      _ => ('Present', AppColors.onDutyBackground, AppColors.onDutyText),
     };
 
     return Container(
@@ -785,7 +855,7 @@ class _StatusChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppRadius.full),
       ),
       child: Text(
-        duration == null ? label : '$label · $duration',
+        label,
         textAlign: TextAlign.center,
         style: AppTypography.labelSm(color: textColor),
       ),
@@ -795,21 +865,29 @@ class _StatusChip extends StatelessWidget {
 
 class _RosterRow {
   const _RosterRow({
+    required this.staffId,
     required this.name,
     required this.code,
-    this.shift,
+    required this.viewedDate,
+    this.joiningDate,
     this.checkIn,
     this.checkOut,
     this.allRecords = const [],
   });
 
+  final int staffId;
   final String name;
   final String code;
 
-  /// Only available when the row is built from the live staff roster
-  /// (Today view). Search results don't carry shift timing, so this is
-  /// null there and [durationLabel] always returns null.
-  final Shift? shift;
+  /// The calendar date this row represents — the selected date on the live
+  /// roster, or the record's own date in search results. Used to tell
+  /// "hasn't checked in yet today" apart from "didn't show up that day".
+  final DateTime viewedDate;
+
+  /// The staff member's joining date, when known (only available from the
+  /// live roster, not search results) — a day before this is "before they
+  /// were even hired", not an absence.
+  final DateTime? joiningDate;
 
   final AttendanceRecord? checkIn;
   final AttendanceRecord? checkOut;
@@ -822,40 +900,27 @@ class _RosterRow {
   bool get isOnBreak => allRecords.isNotEmpty && allRecords.last.isBreakStart;
 
   String get status {
-    if (checkIn == null) return 'not_checked_in';
-    if (isOnBreak) return 'on_break';
-    if (checkIn!.status == 'late') return 'late';
-    if (checkOut == null) return 'currently_working';
-    if (checkOut!.status == 'early_leave') return 'early_leave';
-    if (checkOut!.status == 'overtime') return 'overtime';
-    return 'on_time';
-  }
+    final today = _dateOnly(DateTime.now());
+    final isPastDay = _dateOnly(viewedDate).isBefore(today);
 
-  /// How late/early/over the staff member is, e.g. "15m" or "1h 20m".
-  /// Null when the status doesn't carry a duration or there's no assigned
-  /// shift to measure against.
-  String? get durationLabel {
-    final shift = this.shift;
-    if (shift == null) return null;
-
-    switch (status) {
-      case 'late':
-        final checkInLocal = checkIn!.recordedAt.toLocal();
-        final scheduledStart = _scheduledStartOn(checkInLocal, shift.startTime);
-        final diff = checkInLocal.difference(scheduledStart);
-        return diff.inMinutes > 0 ? _formatDuration(diff) : null;
-      case 'early_leave':
-      case 'overtime':
-        final checkOutLocal = checkOut!.recordedAt.toLocal();
-        final anchor = checkIn?.recordedAt.toLocal() ?? checkOutLocal;
-        final scheduledEnd = _scheduledEndOn(anchor, shift.startTime, shift.endTime);
-        final diff = status == 'overtime'
-            ? checkOutLocal.difference(scheduledEnd)
-            : scheduledEnd.difference(checkOutLocal);
-        return diff.inMinutes > 0 ? _formatDuration(diff) : null;
-      default:
-        return null;
+    if (checkIn == null) {
+      final joined = joiningDate;
+      if (joined != null && _dateOnly(viewedDate).isBefore(_dateOnly(joined))) {
+        return 'not_applicable';
+      }
+      return isPastDay ? 'absent' : 'not_checked_in';
     }
+
+    // "Currently working" / "on break" only make sense for today — once the
+    // day has passed, an open session (no check-out, or stuck mid-break)
+    // means the staff member simply never punched out, not that they're
+    // still clocked in.
+    if (isPastDay) {
+      return checkOut == null ? 'missed_punch_out' : 'present';
+    }
+    if (isOnBreak) return 'on_break';
+    if (checkOut == null) return 'currently_working';
+    return 'present';
   }
 
   /// How many calendar days after check-in the check-out landed on, e.g. 1
@@ -904,10 +969,15 @@ class _RosterRow {
 }
 
 class _RosterTable extends StatelessWidget {
-  const _RosterTable({required this.rows, required this.onViewPhoto});
+  const _RosterTable({
+    required this.rows,
+    required this.onViewPhoto,
+    required this.onSetCheckout,
+  });
 
   final List<_RosterRow> rows;
   final ValueChanged<String> onViewPhoto;
+  final ValueChanged<_RosterRow> onSetCheckout;
 
   @override
   Widget build(BuildContext context) {
@@ -927,6 +997,7 @@ class _RosterTable extends StatelessWidget {
               row: rows[i],
               isLast: i == rows.length - 1,
               onViewPhoto: onViewPhoto,
+              onSetCheckout: onSetCheckout,
             ),
         ],
       ),
@@ -998,11 +1069,7 @@ class _RosterTable extends StatelessWidget {
           const SizedBox(width: _rosterMidGap),
           Expanded(
             flex: _rosterStatusFlex,
-            child: Text(
-              'STATUS',
-              textAlign: TextAlign.center,
-              style: style,
-            ),
+            child: Text('STATUS', textAlign: TextAlign.center, style: style),
           ),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
@@ -1026,11 +1093,13 @@ class _RosterTableRow extends StatelessWidget {
     required this.row,
     required this.isLast,
     required this.onViewPhoto,
+    required this.onSetCheckout,
   });
 
   final _RosterRow row;
   final bool isLast;
   final ValueChanged<String> onViewPhoto;
+  final ValueChanged<_RosterRow> onSetCheckout;
 
   String _initialsFor(String fullName) {
     final words = fullName.trim().split(RegExp(r'\s+'));
@@ -1137,9 +1206,7 @@ class _RosterTableRow extends StatelessWidget {
               child: row.checkOut == null
                   ? Text(
                       '—',
-                      style: AppTypography.labelLg(
-                        color: AppColors.textMuted,
-                      ),
+                      style: AppTypography.labelLg(color: AppColors.textMuted),
                     )
                   : RichText(
                       text: TextSpan(
@@ -1200,9 +1267,29 @@ class _RosterTableRow extends StatelessWidget {
           Expanded(
             flex: _rosterStatusFlex,
             child: Center(
-              child: _StatusChip(
-                status: row.status,
-                duration: row.durationLabel,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _StatusChip(status: row.status),
+                  if (const {
+                    'currently_working',
+                    'on_break',
+                    'missed_punch_out',
+                  }.contains(row.status)) ...[
+                    const SizedBox(width: AppSpacing.xs),
+                    IconButton(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      iconSize: 18,
+                      tooltip: 'Set check-out time',
+                      icon: const Icon(
+                        Icons.edit_calendar_outlined,
+                        color: AppColors.textMuted,
+                      ),
+                      onPressed: () => onSetCheckout(row),
+                    ),
+                  ],
+                ],
               ),
             ),
           ),

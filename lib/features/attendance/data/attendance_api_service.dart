@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:intl/intl.dart';
+
 import '../../../core/network/api_client.dart';
 import '../../../core/utils/date_time_utils.dart';
 import 'attendance_record_model.dart';
@@ -66,5 +68,19 @@ class AttendanceApiService {
     return attendance
         .map((e) => AttendanceRecord.fromJson(e as Map<String, dynamic>))
         .toList();
+  }
+
+  /// Admin-entered check-out for a staff member whose session was left open
+  /// — a past day with no check-out, or today's still-active session.
+  Future<AttendanceRecord> setAdminCheckout({
+    required int staffId,
+    required DateTime recordedAt,
+  }) async {
+    final response = await ApiClient.postJson(
+      path: '/staff/$staffId/attendance/checkout',
+      body: {'recorded_at': DateFormat('yyyy-MM-dd HH:mm').format(recordedAt)},
+    );
+
+    return AttendanceRecord.fromJson(response['data'] as Map<String, dynamic>);
   }
 }

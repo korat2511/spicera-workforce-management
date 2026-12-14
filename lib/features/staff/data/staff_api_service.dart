@@ -4,6 +4,7 @@ import '../../../core/network/api_client.dart';
 import '../../../core/utils/date_time_utils.dart';
 import 'staff_list_page.dart';
 import 'staff_model.dart';
+import 'staff_report_model.dart';
 
 class StaffApiService {
   const StaffApiService();
@@ -38,7 +39,7 @@ class StaffApiService {
   }
 
   Future<Staff> createStaff({
-    required int locationId,
+    required List<int> locationIds,
     required String firstName,
     required String lastName,
     required String phone,
@@ -64,7 +65,11 @@ class StaffApiService {
     File? profilePhoto,
   }) async {
     final fields = <String, String>{
-      'location_id': '$locationId',
+      // Multipart fields can't hold repeated keys, so array values go in
+      // as indexed bracket keys — Laravel parses `location_ids[0]`,
+      // `location_ids[1]`, … into the same array as `location_ids[]`.
+      for (var i = 0; i < locationIds.length; i++)
+        'location_ids[$i]': '${locationIds[i]}',
       'first_name': firstName,
       'last_name': lastName,
       'phone': phone,
@@ -106,7 +111,7 @@ class StaffApiService {
 
   Future<Staff> updateStaff({
     required int staffId,
-    required int locationId,
+    required List<int> locationIds,
     required String firstName,
     required String lastName,
     required String phone,
@@ -124,7 +129,7 @@ class StaffApiService {
     String? jobTitle,
   }) async {
     final body = <String, dynamic>{
-      'location_id': locationId,
+      'location_ids': locationIds,
       'first_name': firstName,
       'last_name': lastName,
       'phone': phone,
@@ -206,5 +211,18 @@ class StaffApiService {
     );
 
     return Staff.fromJson(response['data'] as Map<String, dynamic>);
+  }
+
+  Future<StaffMonthlyReport> getMonthlyReport({
+    required int staffId,
+    required DateTime month,
+  }) async {
+    final monthParam =
+        '${month.year}-${month.month.toString().padLeft(2, '0')}';
+    final response = await ApiClient.get(
+      '/staff/$staffId/monthly-report?month=$monthParam',
+    );
+
+    return StaffMonthlyReport.fromJson(response['data'] as Map<String, dynamic>);
   }
 }

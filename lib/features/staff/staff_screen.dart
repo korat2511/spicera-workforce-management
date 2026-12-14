@@ -347,6 +347,10 @@ class _StaffScreenState extends State<StaffScreen> {
                         value: null,
                         child: Text('All Locations'),
                       ),
+                      const DropdownMenuItem(
+                        value: multiLocationFilterId,
+                        child: Text('Both Locations'),
+                      ),
                       for (final location in _locations)
                         DropdownMenuItem(
                           value: location.id,

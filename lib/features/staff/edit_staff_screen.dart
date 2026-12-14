@@ -83,27 +83,27 @@ class _EditStaffScreenState extends State<EditStaffScreen> {
 
   List<Location> _locations = [];
   bool _isLoadingLocations = true;
-  int? _locationId;
+  late final Set<int> _locationIds = widget.staff.locations
+      .map((l) => l.id)
+      .toSet();
 
   @override
   void initState() {
     super.initState();
-    _locationId = widget.staff.locationId;
     _loadLocations();
   }
 
   Future<void> _loadLocations() async {
     try {
       // Unlike the create screen, this fetches every location (not just
-      // active ones) — the staff member's current location may have since
-      // been deactivated, and editing shouldn't silently reassign them away
-      // from it.
+      // active ones) — the staff member's current location(s) may have
+      // since been deactivated, and editing shouldn't silently reassign
+      // them away from it.
       final locations = await _locationApiService.getLocations();
       if (!mounted) return;
       setState(() {
         _locations = locations;
         _isLoadingLocations = false;
-        _locationId ??= locations.isEmpty ? null : locations.first.id;
       });
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -254,10 +254,10 @@ class _EditStaffScreenState extends State<EditStaffScreen> {
 
     if (!_formKey.currentState!.validate()) return;
 
-    if (_locationId == null) {
+    if (_locationIds.isEmpty) {
       SnackbarUtils.showError(
         context,
-        'Add a location before saving (More > Locations).',
+        'Select at least one location before saving.',
       );
       return;
     }
@@ -270,7 +270,7 @@ class _EditStaffScreenState extends State<EditStaffScreen> {
     try {
       final updated = await _staffApiService.updateStaff(
         staffId: widget.staff.id,
-        locationId: _locationId!,
+        locationIds: _locationIds.toList(),
         firstName: firstName,
         lastName: lastName,
         phone: '+61$phoneDigits',
@@ -388,8 +388,9 @@ class _EditStaffScreenState extends State<EditStaffScreen> {
               subtitle: 'Role & dates',
               children: [
                 _labeledField(
-                  label: 'Location',
+                  label: 'Locations',
                   required: true,
+                  helper: 'Select every location this staff member works at',
                   field: _isLoadingLocations
                       ? const Padding(
                           padding: EdgeInsets.symmetric(
@@ -402,21 +403,23 @@ class _EditStaffScreenState extends State<EditStaffScreen> {
                           'No locations available. Add one from More > Locations.',
                           style: AppTypography.bodyMd(color: AppColors.error),
                         )
-                      : AppSegmentedControl(
-                          options: _locations
-                              .map((location) => location.name)
-                              .toList(),
-                          value: _locations
-                              .firstWhere(
-                                (location) => location.id == _locationId,
-                                orElse: () => _locations.first,
-                              )
-                              .name,
-                          onChanged: (name) => setState(() {
-                            _locationId = _locations
-                                .firstWhere((location) => location.name == name)
-                                .id;
-                          }),
+                      : Wrap(
+                          spacing: AppSpacing.sm,
+                          runSpacing: AppSpacing.sm,
+                          children: [
+                            for (final location in _locations)
+                              FilterChip(
+                                label: Text(location.name),
+                                selected: _locationIds.contains(location.id),
+                                onSelected: (selected) => setState(() {
+                                  if (selected) {
+                                    _locationIds.add(location.id);
+                                  } else {
+                                    _locationIds.remove(location.id);
+                                  }
+                                }),
+                              ),
+                          ],
                         ),
                 ),
                 const SizedBox(height: AppSpacing.lg),

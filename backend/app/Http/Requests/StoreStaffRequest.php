@@ -37,8 +37,8 @@ class StoreStaffRequest extends FormRequest
                 'max:50',
                 Rule::unique('staff', 'staff_code')->where('business_id', $businessId),
             ],
-            'location_id' => [
-                'required',
+            'location_ids' => ['required', 'array', 'min:1'],
+            'location_ids.*' => [
                 Rule::exists('locations', 'id')->where('business_id', $businessId),
             ],
             'first_name' => ['required', 'string', 'max:255'],
