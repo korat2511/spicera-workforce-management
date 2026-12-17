@@ -13,7 +13,7 @@ use Illuminate\Validation\ValidationException;
 class StaffService
 {
     /**
-     * @param  array{search?: ?string, status?: ?string, employment_type?: ?string, location_id?: ?int, per_page?: ?int}  $filters
+     * @param  array{search?: ?string, status?: ?string, employment_type?: ?string, location_id?: ?int, location_ids?: ?array<int, int>, per_page?: ?int}  $filters
      *
      * Note: location_id filters to staff ASSIGNED to that location (they
      * may also be assigned to others) — distinct from AttendanceService's
@@ -48,6 +48,14 @@ class StaffService
             } else {
                 $query->whereHas('locations', fn ($q) => $q->where('locations.id', $locationId));
             }
+        }
+
+        if (! empty($filters['location_ids'])) {
+            // Used by the portal to scope a Location Manager to all of
+            // their assigned locations at once — additive to, and
+            // independent of, the single-location filter above.
+            $locationIds = $filters['location_ids'];
+            $query->whereHas('locations', fn ($q) => $q->whereIn('locations.id', $locationIds));
         }
 
         $perPage = min((int) ($filters['per_page'] ?? 15), 100);

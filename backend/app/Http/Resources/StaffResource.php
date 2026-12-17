@@ -46,6 +46,7 @@ class StaffResource extends JsonResource
             'weekly_hour_limit' => $this->weekly_hour_limit !== null ? (string) $this->weekly_hour_limit : null,
             'monthly_hour_limit' => $this->monthly_hour_limit !== null ? (string) $this->monthly_hour_limit : null,
             'currency' => $this->business?->currency,
+            'timezone' => $this->business?->timezone,
             'status' => $this->status,
             'profile_photo' => $this->profile_photo ? Storage::url($this->profile_photo) : null,
             'notes' => $this->notes,

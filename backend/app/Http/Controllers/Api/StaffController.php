@@ -110,10 +110,11 @@ class StaffController extends Controller
     {
         $business = BusinessContext::resolve();
         $staff = $this->staffService->find($business, $id);
-        $monthStart = CarbonImmutable::createFromFormat('Y-m-d', $request->validated('month').'-01', $business->timezone ?? 'UTC');
+        $anchorDate = CarbonImmutable::createFromFormat('Y-m-d', $request->validated('date'), $business->timezone ?? 'UTC');
+        $period = $request->validated('period') ?? 'month';
 
-        $report = $this->staffReportService->monthlyReport($business, $staff, $monthStart);
+        $report = $this->staffReportService->report($business, $staff, $period, $anchorDate);
 
-        return ApiResponse::success($report, 'Monthly report retrieved successfully');
+        return ApiResponse::success($report, 'Report retrieved successfully');
     }
 }

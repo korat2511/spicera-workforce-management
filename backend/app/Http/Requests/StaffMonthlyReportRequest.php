@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StaffMonthlyReportRequest extends FormRequest
 {
@@ -23,7 +24,8 @@ class StaffMonthlyReportRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'month' => ['required', 'date_format:Y-m'],
+            'date' => ['required', 'date_format:Y-m-d'],
+            'period' => ['nullable', Rule::in(['week', 'fortnight', 'month'])],
         ];
     }
 }

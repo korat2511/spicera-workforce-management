@@ -19,8 +19,8 @@ String formatReportPay(double? amount, String? currency) {
 class DailyAttendanceLog {
   const DailyAttendanceLog({
     required this.date,
-    this.checkIn,
-    this.checkOut,
+    required this.checkIns,
+    required this.checkOuts,
     this.hoursWorked,
     required this.breakMinutes,
     required this.isWorkingDay,
@@ -30,12 +30,14 @@ class DailyAttendanceLog {
   factory DailyAttendanceLog.fromJson(Map<String, dynamic> json) {
     return DailyAttendanceLog(
       date: json['date'] as String,
-      checkIn: json['check_in'] == null
-          ? null
-          : DateTime.parse(json['check_in'] as String),
-      checkOut: json['check_out'] == null
-          ? null
-          : DateTime.parse(json['check_out'] as String),
+      checkIns: (json['check_ins'] as List)
+          .map((value) => DateTime.parse(value as String))
+          .toList(),
+      checkOuts: (json['check_outs'] as List)
+          .map(
+            (value) => value == null ? null : DateTime.parse(value as String),
+          )
+          .toList(),
       hoursWorked: (json['hours_worked'] as num?)?.toDouble(),
       breakMinutes: json['break_minutes'] as int,
       isWorkingDay: json['is_working_day'] as bool,
@@ -44,12 +46,20 @@ class DailyAttendanceLog {
   }
 
   final String date;
-  final DateTime? checkIn;
-  final DateTime? checkOut;
+
+  /// One entry per session worked that day — use alongside [checkOuts]
+  /// (same index pairs a session's check-in with its check-out).
+  final List<DateTime> checkIns;
+
+  /// Parallel to [checkIns]; an entry is null when that session has no
+  /// check-out yet ("Missed Punch Out").
+  final List<DateTime?> checkOuts;
   final double? hoursWorked;
   final int breakMinutes;
   final bool isWorkingDay;
   final double overtimeHours;
+
+  bool get hasOpenSession => checkOuts.any((checkOut) => checkOut == null);
 
   /// 'not_applicable' / 'absent' / 'incomplete' / 'overtime' / 'present' —
   /// shared by the on-screen daily log and the PDF export so they never
@@ -63,7 +73,7 @@ class DailyAttendanceLog {
     );
     if (day.isBefore(joinedDateOnly)) return 'not_applicable';
     if (!isWorkingDay) return 'absent';
-    if (checkOut == null) return 'incomplete';
+    if (hasOpenSession) return 'incomplete';
     if (overtimeHours > 0) return 'overtime';
     return 'present';
   }
@@ -71,7 +81,9 @@ class DailyAttendanceLog {
 
 class StaffMonthlyReport {
   const StaffMonthlyReport({
-    required this.month,
+    required this.period,
+    required this.periodStart,
+    required this.periodEnd,
     required this.currency,
     required this.dailyLogs,
     required this.workingDays,
@@ -88,7 +100,9 @@ class StaffMonthlyReport {
     final summary = json['summary'] as Map<String, dynamic>;
 
     return StaffMonthlyReport(
-      month: json['month'] as String,
+      period: json['period'] as String,
+      periodStart: DateTime.parse(json['period_start'] as String),
+      periodEnd: DateTime.parse(json['period_end'] as String),
       currency: json['currency'] as String?,
       dailyLogs: (json['daily_logs'] as List)
           .map(
@@ -106,7 +120,10 @@ class StaffMonthlyReport {
     );
   }
 
-  final String month;
+  /// 'week' / 'fortnight' / 'month'.
+  final String period;
+  final DateTime periodStart;
+  final DateTime periodEnd;
   final String? currency;
   final List<DailyAttendanceLog> dailyLogs;
   final int workingDays;

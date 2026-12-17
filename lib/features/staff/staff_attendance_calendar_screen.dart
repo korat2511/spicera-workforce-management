@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/business_timezone.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_radius.dart';
 import '../../core/constants/app_spacing.dart';
@@ -29,7 +30,10 @@ class StaffAttendanceCalendar extends StatefulWidget {
 class _StaffAttendanceCalendarState extends State<StaffAttendanceCalendar> {
   final _apiService = const AttendanceApiService();
 
-  late DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
+  late DateTime _month = DateTime(
+    BusinessTimezone.now().year,
+    BusinessTimezone.now().month,
+  );
   List<AttendanceRecord> _records = [];
   bool _isLoading = true;
   bool _isRefreshing = false;
@@ -80,14 +84,14 @@ class _StaffAttendanceCalendarState extends State<StaffAttendanceCalendar> {
   }
 
   _DayStatus _statusFor(DateTime day) {
-    final today = DateTime.now();
+    final today = BusinessTimezone.now();
     final todayOnly = DateTime(today.year, today.month, today.day);
     if (day.isAfter(todayOnly)) return _DayStatus.future;
 
     var hasCheckIn = false;
     var hasCheckOut = false;
     for (final record in _records) {
-      final local = record.recordedAt.toLocal();
+      final local = BusinessTimezone.from(record.recordedAt);
       if (local.year != day.year ||
           local.month != day.month ||
           local.day != day.day) {
@@ -195,7 +199,10 @@ class _StaffAttendanceCalendarState extends State<StaffAttendanceCalendar> {
                 decoration: BoxDecoration(color: color, shape: BoxShape.circle),
               ),
               const SizedBox(width: AppSpacing.xs),
-              Text(label, style: AppTypography.labelSm(color: AppColors.textMuted)),
+              Text(
+                label,
+                style: AppTypography.labelSm(color: AppColors.textMuted),
+              ),
             ],
           ),
       ],
@@ -203,7 +210,7 @@ class _StaffAttendanceCalendarState extends State<StaffAttendanceCalendar> {
   }
 
   Widget _buildGrid() {
-    final today = DateTime.now();
+    final today = BusinessTimezone.now();
     final todayOnly = DateTime(today.year, today.month, today.day);
     final firstOfMonth = DateTime(_month.year, _month.month, 1);
     final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;

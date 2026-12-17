@@ -16,6 +16,8 @@ class ApiClient {
 
   static void setKioskToken(String? token) => _kioskToken = token;
 
+  static Map<String, String> get authHeaders => _authHeaders;
+
   static Map<String, String> get _authHeaders => {
     if (_authToken != null) 'Authorization': 'Bearer $_authToken',
     'X-Kiosk-Token': ?_kioskToken,

@@ -4,10 +4,11 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../../core/business_timezone.dart';
 import 'data/staff_model.dart';
 import 'data/staff_report_model.dart';
 
-final _dateFormat = DateFormat('d MMM yyyy');
+final _dateFormat = DateFormat('EEE, d MMM yyyy');
 final _timeFormat = DateFormat('h:mm a');
 
 const _statusLabels = {
@@ -26,9 +27,10 @@ Future<Uint8List> buildMonthlyReportPdf(
   StaffMonthlyReport report,
 ) async {
   final doc = pw.Document();
-  final monthLabel = DateFormat(
-    'MMMM yyyy',
-  ).format(DateTime.parse('${report.month}-01'));
+  final periodLabel = report.period == 'month'
+      ? DateFormat('MMMM yyyy').format(report.periodStart)
+      : '${DateFormat('d MMM').format(report.periodStart)} – '
+            '${DateFormat('d MMM yyyy').format(report.periodEnd)}';
   final joiningDate = DateTime.parse(staff.joiningDate);
 
   doc.addPage(
@@ -41,14 +43,14 @@ Future<Uint8List> buildMonthlyReportPdf(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               pw.Text(
-                'Monthly Attendance & Pay Report',
+                'Attendance & Pay Report',
                 style: pw.TextStyle(
                   fontSize: 18,
                   fontWeight: pw.FontWeight.bold,
                 ),
               ),
               pw.SizedBox(height: 4),
-              pw.Text('${staff.fullName} (${staff.staffCode}) — $monthLabel'),
+              pw.Text('${staff.fullName} (${staff.staffCode}) — $periodLabel'),
             ],
           ),
         ),
@@ -133,14 +135,25 @@ pw.Widget _buildDailyLogTable(StaffMonthlyReport report, DateTime joiningDate) {
       for (final log in report.dailyLogs)
         [
           _dateFormat.format(DateTime.parse(log.date)),
-          log.checkIn == null
+          log.checkIns.isEmpty
               ? '—'
-              : _timeFormat.format(log.checkIn!.toLocal()),
-          log.checkOut == null
+              : log.checkIns
+                    .map(
+                      (checkIn) =>
+                          _timeFormat.format(BusinessTimezone.from(checkIn)),
+                    )
+                    .join('\n'),
+          log.checkOuts.isEmpty
               ? '—'
-              : _timeFormat.format(log.checkOut!.toLocal()),
+              : log.checkOuts
+                    .map(
+                      (checkOut) => checkOut == null
+                          ? '—'
+                          : _timeFormat.format(BusinessTimezone.from(checkOut)),
+                    )
+                    .join('\n'),
           log.hoursWorked == null ? '—' : formatReportHours(log.hoursWorked!),
-          '${log.breakMinutes}m',
+          log.breakMinutes > 0 ? formatReportHours(log.breakMinutes / 60) : '—',
           _statusLabels[log.statusFor(joiningDate)] ?? 'Present',
         ],
     ],

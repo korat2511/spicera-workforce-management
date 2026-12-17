@@ -9,11 +9,13 @@ class AttendanceRecord {
     required this.staffFullName,
     required this.staffCode,
     this.shiftName,
+    this.locationName,
   });
 
   factory AttendanceRecord.fromJson(Map<String, dynamic> json) {
     final staff = json['staff'] as Map<String, dynamic>;
     final shift = json['shift'] as Map<String, dynamic>?;
+    final location = json['location'] as Map<String, dynamic>?;
 
     return AttendanceRecord(
       id: json['id'] as int,
@@ -25,6 +27,7 @@ class AttendanceRecord {
       staffFullName: staff['full_name'] as String,
       staffCode: staff['staff_code'] as String,
       shiftName: shift?['name'] as String?,
+      locationName: location?['name'] as String?,
     );
   }
 
@@ -33,7 +36,9 @@ class AttendanceRecord {
   /// 'check_in', 'check_out', 'break_start' or 'break_end'.
   final String type;
 
-  /// UTC instant — call `.toLocal()` before formatting for display.
+  /// UTC instant — use `BusinessTimezone.from(recordedAt)` (not
+  /// `.toLocal()`, which converts to the device's timezone rather than the
+  /// business's) before formatting for display or comparing to "today".
   final DateTime recordedAt;
 
   /// 'on_time' / 'late' / 'early_leave' / 'overtime', or null when the
@@ -46,7 +51,12 @@ class AttendanceRecord {
   final String staffCode;
   final String? shiftName;
 
+  /// Where the kiosk that recorded this punch is assigned, or null if the
+  /// kiosk has no location (or this is a synthetic/admin-entered record).
+  final String? locationName;
+
   bool get isCheckIn => type == 'check_in';
+  bool get isCheckOut => type == 'check_out';
   bool get isBreakStart => type == 'break_start';
   bool get isBreakEnd => type == 'break_end';
 }

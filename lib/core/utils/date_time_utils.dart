@@ -1,5 +1,7 @@
 import 'package:intl/intl.dart';
 
+import '../business_timezone.dart';
+
 class DateTimeUtils {
   DateTimeUtils._();
 
@@ -34,8 +36,8 @@ class DateTimeUtils {
       DateFormat('d MMM yyyy').format(DateTime.parse(isoDate));
 
   /// Formats an ISO8601 API timestamp (e.g. "2026-11-27T06:39:10+00:00") as
-  /// "27 Nov 2026, 12:09 PM" in the device's local time.
+  /// "27 Nov 2026, 12:09 PM" in the business's timezone (not the device's).
   static String formatApiDateTime(String isoDateTime) => DateFormat(
     'd MMM yyyy, h:mm a',
-  ).format(DateTime.parse(isoDateTime).toLocal());
+  ).format(BusinessTimezone.from(DateTime.parse(isoDateTime)));
 }

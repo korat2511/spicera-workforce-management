@@ -45,8 +45,17 @@ class AttendanceService
     public function punch(Business $business, Staff $staff, UploadedFile $photo, ?KioskDevice $device): AttendanceRecord
     {
         $now = CarbonImmutable::now($business->timezone ?? 'UTC');
-        $todaysRecords = $this->todaysRecordsFor($business, $staff, $now);
 
+        // A dangling session from a previous day (forgot to check out) takes
+        // priority over a normal punch — this tap closes it instead of
+        // starting a confusing new session. The staff taps again afterward
+        // to actually check in today.
+        $dangling = $this->danglingSessionBefore($business, $staff, $now);
+        if ($dangling !== null) {
+            return $this->autoCloseDanglingSession($business, $staff, $dangling);
+        }
+
+        $todaysRecords = $this->todaysRecordsFor($business, $staff, $now);
         $type = $this->determinePunchType($todaysRecords);
         $photoPath = $photo->store('attendance-photos', 'public');
 
@@ -64,6 +73,59 @@ class AttendanceService
             'photo_path' => $photoPath,
             'status' => $this->determineStatus($type, $staff, $now),
         ])->load(['staff', 'shift']);
+    }
+
+    /**
+     * The staff's most recent attendance record overall, if it's from
+     * before today and isn't already a check-out — i.e. a session they
+     * forgot to close. Null when there's nothing dangling (last record is
+     * today's, or is already a check-out).
+     */
+    private function danglingSessionBefore(Business $business, Staff $staff, CarbonImmutable $now): ?AttendanceRecord
+    {
+        $last = AttendanceRecord::where('business_id', $business->id)
+            ->where('staff_id', $staff->id)
+            ->orderByDesc('recorded_at')
+            ->first();
+
+        if ($last === null || $last->type === AttendanceRecord::TYPE_CHECK_OUT) {
+            return null;
+        }
+
+        return $last->recorded_at->timezone($now->timezoneName)->lessThan($now->startOfDay())
+            ? $last
+            : null;
+    }
+
+    /**
+     * Closes a dangling session as of the end of the day it started —
+     * never the actual moment of this tap, which could be hours or days
+     * later and would otherwise record a check-out "after midnight" the
+     * next day. If the dangling record is an open break, the break is
+     * closed first (same moment) so break-time totals elsewhere (roster,
+     * monthly report) stay consistent. No photo is stored — this checkout
+     * doesn't correspond to the photo just taken for this tap.
+     */
+    private function autoCloseDanglingSession(Business $business, Staff $staff, AttendanceRecord $dangling): AttendanceRecord
+    {
+        $closeoutAt = CarbonImmutable::instance($dangling->recorded_at)->timezone($business->timezone ?? 'UTC')->endOfDay();
+
+        return DB::transaction(function () use ($business, $staff, $dangling, $closeoutAt): AttendanceRecord {
+            if ($dangling->type === AttendanceRecord::TYPE_BREAK_START) {
+                $this->createBreakRecord($business, $staff, null, AttendanceRecord::TYPE_BREAK_END, $closeoutAt);
+            }
+
+            return AttendanceRecord::create([
+                'business_id' => $business->id,
+                'staff_id' => $staff->id,
+                'shift_id' => $staff->shift_id,
+                'kiosk_device_id' => null,
+                'type' => AttendanceRecord::TYPE_CHECK_OUT,
+                'recorded_at' => $closeoutAt->utc(),
+                'photo_path' => null,
+                'status' => $this->determineStatus(AttendanceRecord::TYPE_CHECK_OUT, $staff, $closeoutAt),
+            ])->load(['staff', 'shift']);
+        });
     }
 
     /**
@@ -164,6 +226,59 @@ class AttendanceService
         });
     }
 
+    /**
+     * Admin-entered check-in, for a staff member whose punch was never
+     * recorded at all (e.g. the kiosk was down, or they forgot entirely).
+     * Valid only when it doesn't overlap an existing session — the record
+     * immediately before it (if any) must already be a check-out, and the
+     * record immediately after it (if any) must be a check-out too. A new
+     * check-in with nothing after it is allowed and simply becomes an open
+     * session, same as a normal punch.
+     */
+    public function adminAddCheckIn(Business $business, Staff $staff, CarbonImmutable $checkInAt): AttendanceRecord
+    {
+        if ($checkInAt->greaterThan(CarbonImmutable::now($business->timezone ?? 'UTC'))) {
+            throw ValidationException::withMessages([
+                'recorded_at' => ['Check-in time cannot be in the future.'],
+            ]);
+        }
+
+        $previous = AttendanceRecord::where('business_id', $business->id)
+            ->where('staff_id', $staff->id)
+            ->where('recorded_at', '<', $checkInAt->utc())
+            ->orderByDesc('recorded_at')
+            ->first();
+
+        if ($previous !== null && $previous->type !== AttendanceRecord::TYPE_CHECK_OUT) {
+            throw ValidationException::withMessages([
+                'recorded_at' => ['There is already an open session before this time — close it first.'],
+            ]);
+        }
+
+        $next = AttendanceRecord::where('business_id', $business->id)
+            ->where('staff_id', $staff->id)
+            ->where('recorded_at', '>', $checkInAt->utc())
+            ->orderBy('recorded_at')
+            ->first();
+
+        if ($next !== null && $next->type !== AttendanceRecord::TYPE_CHECK_OUT) {
+            throw ValidationException::withMessages([
+                'recorded_at' => ['This would overlap with an existing session — adjust the time.'],
+            ]);
+        }
+
+        return AttendanceRecord::create([
+            'business_id' => $business->id,
+            'staff_id' => $staff->id,
+            'shift_id' => $staff->shift_id,
+            'kiosk_device_id' => null,
+            'type' => AttendanceRecord::TYPE_CHECK_IN,
+            'recorded_at' => $checkInAt->utc(),
+            'photo_path' => null,
+            'status' => $this->determineStatus(AttendanceRecord::TYPE_CHECK_IN, $staff, $checkInAt),
+        ])->load(['staff', 'shift']);
+    }
+
     private function createBreakRecord(Business $business, Staff $staff, ?KioskDevice $device, string $type, CarbonImmutable $now): AttendanceRecord
     {
         return AttendanceRecord::create([
@@ -194,6 +309,11 @@ class AttendanceService
     }
 
     /**
+     * A staff member can have multiple check-in/check-out sessions in one
+     * day (split shifts, multiple locations) — a check-out followed by
+     * another tap the same day starts a new session rather than being
+     * rejected.
+     *
      * @param  Collection<int, AttendanceRecord>  $todaysRecords
      */
     private function determinePunchType($todaysRecords): string
@@ -202,20 +322,13 @@ class AttendanceService
             return AttendanceRecord::TYPE_CHECK_IN;
         }
 
-        if ($todaysRecords->last()->type === AttendanceRecord::TYPE_BREAK_START) {
-            throw ValidationException::withMessages([
+        return match ($todaysRecords->last()->type) {
+            AttendanceRecord::TYPE_BREAK_START => throw ValidationException::withMessages([
                 'pin' => ['End your break before checking out.'],
-            ]);
-        }
-
-        if ($todaysRecords->last()->type === AttendanceRecord::TYPE_CHECK_IN
-            || $todaysRecords->last()->type === AttendanceRecord::TYPE_BREAK_END) {
-            return AttendanceRecord::TYPE_CHECK_OUT;
-        }
-
-        throw ValidationException::withMessages([
-            'pin' => ["You've already completed today's attendance. Contact your manager if you need a correction."],
-        ]);
+            ]),
+            AttendanceRecord::TYPE_CHECK_OUT => AttendanceRecord::TYPE_CHECK_IN,
+            default => AttendanceRecord::TYPE_CHECK_OUT, // check_in or break_end
+        };
     }
 
     private function determineStatus(string $type, Staff $staff, CarbonImmutable $now): ?string
@@ -246,11 +359,11 @@ class AttendanceService
     }
 
     /**
-     * @param  array{search?: ?string, staff_id?: ?int, status?: ?string, date_from?: ?string, date_to?: ?string, location_id?: ?int, per_page?: ?int}  $filters
+     * @param  array{search?: ?string, staff_id?: ?int, status?: ?string, date_from?: ?string, date_to?: ?string, location_id?: ?int, location_ids?: ?array<int, int>, per_page?: ?int}  $filters
      */
     public function list(Business $business, array $filters): LengthAwarePaginator
     {
-        $query = AttendanceRecord::with(['staff', 'shift'])->where('business_id', $business->id);
+        $query = AttendanceRecord::with(['staff', 'shift', 'kioskDevice.location'])->where('business_id', $business->id);
 
         if (! empty($filters['search'])) {
             $search = $filters['search'];
@@ -281,16 +394,28 @@ class AttendanceService
             }
         }
 
+        if (! empty($filters['location_ids'])) {
+            // Used by the portal to scope a Location Manager to all of
+            // their assigned locations at once — additive to, and
+            // independent of, the single-location filter above.
+            $locationIds = $filters['location_ids'];
+            $query->whereHas('kioskDevice', fn ($q) => $q->whereIn('location_id', $locationIds));
+        }
+
         if (! empty($filters['status'])) {
             $query->where('status', $filters['status']);
         }
 
+        $timezone = $business->timezone ?? 'UTC';
+
         if (! empty($filters['date_from'])) {
-            $query->whereDate('recorded_at', '>=', $filters['date_from']);
+            $start = CarbonImmutable::createFromFormat('Y-m-d', $filters['date_from'], $timezone)->startOfDay();
+            $query->where('recorded_at', '>=', $start->utc());
         }
 
         if (! empty($filters['date_to'])) {
-            $query->whereDate('recorded_at', '<=', $filters['date_to']);
+            $end = CarbonImmutable::createFromFormat('Y-m-d', $filters['date_to'], $timezone)->endOfDay();
+            $query->where('recorded_at', '<=', $end->utc());
         }
 
         $perPage = min((int) ($filters['per_page'] ?? 15), 100);

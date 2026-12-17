@@ -43,9 +43,9 @@ class StaffReportApiTest extends TestCase
         ]);
     }
 
-    private function report(Staff $staff, string $month = '2026-06'): TestResponse
+    private function report(Staff $staff, string $date = '2026-06-01', string $period = 'month'): TestResponse
     {
-        return $this->getJson("/api/v1/staff/{$staff->id}/monthly-report?month={$month}");
+        return $this->getJson("/api/v1/staff/{$staff->id}/monthly-report?date={$date}&period={$period}");
     }
 
     public function test_it_computes_working_days_total_hours_and_avg_hours_for_an_hourly_staff_member(): void
@@ -75,6 +75,28 @@ class StaffReportApiTest extends TestCase
             ->assertJsonPath('data.daily_logs.0.date', '2026-06-01')
             ->assertJsonPath('data.daily_logs.0.hours_worked', 8)
             ->assertJsonPath('data.daily_logs.0.break_minutes', 30);
+    }
+
+    public function test_a_day_with_two_sessions_sums_hours_across_both(): void
+    {
+        $staff = Staff::factory()->for($this->business)->create([
+            'salary_type' => 'Hourly',
+            'salary_rate' => 20,
+        ]);
+
+        // Morning shift at one location, evening shift at another.
+        $this->punchAt($staff, AttendanceRecord::TYPE_CHECK_IN, '2026-06-01 09:00');
+        $this->punchAt($staff, AttendanceRecord::TYPE_CHECK_OUT, '2026-06-01 12:00');
+        $this->punchAt($staff, AttendanceRecord::TYPE_CHECK_IN, '2026-06-01 13:00');
+        $this->punchAt($staff, AttendanceRecord::TYPE_CHECK_OUT, '2026-06-01 17:00');
+
+        $this->report($staff)
+            ->assertOk()
+            ->assertJsonPath('data.summary.working_days', 1)
+            ->assertJsonPath('data.summary.total_hours', 7)
+            ->assertJsonCount(2, 'data.daily_logs.0.check_ins')
+            ->assertJsonCount(2, 'data.daily_logs.0.check_outs')
+            ->assertJsonPath('data.daily_logs.0.hours_worked', 7);
     }
 
     public function test_it_computes_overtime_hours_and_pay_beyond_the_daily_hour_limit(): void
@@ -233,12 +255,82 @@ class StaffReportApiTest extends TestCase
         $this->report($staff)->assertNotFound();
     }
 
-    public function test_it_rejects_a_malformed_month_parameter(): void
+    public function test_it_rejects_a_malformed_date_parameter(): void
     {
         $staff = Staff::factory()->for($this->business)->create();
 
-        $this->report($staff, 'not-a-month')
+        $this->report($staff, 'not-a-date')
             ->assertStatus(422)
-            ->assertJsonValidationErrors(['month']);
+            ->assertJsonValidationErrors(['date']);
+    }
+
+    public function test_it_rejects_an_invalid_period_value(): void
+    {
+        $staff = Staff::factory()->for($this->business)->create();
+
+        $this->report($staff, '2026-06-01', 'yearly')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['period']);
+    }
+
+    public function test_week_period_returns_a_monday_aligned_7_day_block(): void
+    {
+        $staff = Staff::factory()->for($this->business)->create([
+            'salary_type' => 'Hourly',
+            'salary_rate' => 20,
+        ]);
+
+        $this->punchAt($staff, AttendanceRecord::TYPE_CHECK_IN, '2026-06-08 09:00');
+        $this->punchAt($staff, AttendanceRecord::TYPE_CHECK_OUT, '2026-06-08 17:00');
+
+        $this->report($staff, '2026-06-08', 'week')
+            ->assertOk()
+            ->assertJsonPath('data.period', 'week')
+            ->assertJsonPath('data.period_start', '2026-06-08')
+            ->assertJsonPath('data.period_end', '2026-06-14')
+            ->assertJsonCount(7, 'data.daily_logs')
+            ->assertJsonPath('data.summary.working_days', 1);
+    }
+
+    public function test_fortnight_period_is_the_same_block_regardless_of_which_day_within_it_is_the_anchor(): void
+    {
+        $staff = Staff::factory()->for($this->business)->create();
+
+        $this->report($staff, '2026-06-08', 'fortnight')
+            ->assertOk()
+            ->assertJsonPath('data.period_start', '2026-06-08')
+            ->assertJsonPath('data.period_end', '2026-06-21');
+
+        $this->report($staff, '2026-06-15', 'fortnight')
+            ->assertOk()
+            ->assertJsonPath('data.period_start', '2026-06-08')
+            ->assertJsonPath('data.period_end', '2026-06-21');
+    }
+
+    public function test_monthly_salary_is_prorated_to_a_one_week_period(): void
+    {
+        $staff = Staff::factory()->for($this->business)->create([
+            'salary_type' => 'Monthly',
+            'salary_rate' => 5000,
+        ]);
+
+        // June 2026 has 30 days: 5000 * (7 / 30) = 1166.67.
+        $this->report($staff, '2026-06-08', 'week')
+            ->assertOk()
+            ->assertJsonPath('data.summary.base_pay', 1166.67)
+            ->assertJsonPath('data.summary.total_pay', 1166.67);
+    }
+
+    public function test_weekly_salary_is_doubled_over_a_fortnight_period(): void
+    {
+        $staff = Staff::factory()->for($this->business)->create([
+            'salary_type' => 'Weekly',
+            'salary_rate' => 700,
+        ]);
+
+        $this->report($staff, '2026-06-08', 'fortnight')
+            ->assertOk()
+            ->assertJsonPath('data.summary.base_pay', 1400)
+            ->assertJsonPath('data.summary.total_pay', 1400);
     }
 }

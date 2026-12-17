@@ -10,6 +10,7 @@ import '../../core/utils/navigation_utils.dart';
 import '../../core/utils/responsive_utils.dart';
 import '../../shared_widgets/app_section_card.dart';
 import '../locations/locations_screen.dart';
+import '../portal_users/portal_users_screen.dart';
 import 'kiosk_devices_screen.dart';
 
 class MoreScreen extends StatelessWidget {
@@ -153,6 +154,13 @@ class MoreScreen extends StatelessWidget {
             subtitle: 'Devices that can mark staff attendance',
             children: [_KioskDevicesSummaryRow()],
           ),
+          const SizedBox(height: AppSpacing.xl),
+          AppSectionCard(
+            letter: 'D',
+            title: 'Team Access',
+            subtitle: 'Shop Admins & Location Managers',
+            children: [_TeamAccessSummaryRow()],
+          ),
         ],
       ),
     );
@@ -175,10 +183,7 @@ class _LocationsSummaryRow extends StatelessWidget {
           padding: const EdgeInsets.all(AppSpacing.md),
           child: Row(
             children: [
-              const Icon(
-                Icons.storefront_outlined,
-                color: AppColors.textMuted,
-              ),
+              const Icon(Icons.storefront_outlined, color: AppColors.textMuted),
               const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Text(
@@ -223,6 +228,39 @@ class _KioskDevicesSummaryRow extends StatelessWidget {
                   isPaired
                       ? 'This device is paired as a kiosk'
                       : "This device isn't registered as a kiosk",
+                  style: AppTypography.bodyMd(color: AppColors.textPrimary),
+                ),
+              ),
+              const Icon(Icons.chevron_right, color: AppColors.textMuted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TeamAccessSummaryRow extends StatelessWidget {
+  const _TeamAccessSummaryRow();
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.surfaceInput,
+      borderRadius: BorderRadius.circular(AppRadius.base),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppRadius.base),
+        onTap: () =>
+            NavigationUtils.push(const PortalUsersScreen(), context: context),
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: Row(
+            children: [
+              const Icon(Icons.group_outlined, color: AppColors.textMuted),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  'Manage Shop Admins & Location Managers',
                   style: AppTypography.bodyMd(color: AppColors.textPrimary),
                 ),
               ),

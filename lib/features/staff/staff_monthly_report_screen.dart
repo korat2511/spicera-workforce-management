@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:printing/printing.dart';
 
+import '../../core/business_timezone.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_radius.dart';
 import '../../core/constants/app_spacing.dart';
@@ -9,6 +11,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/utils/date_time_utils.dart';
 import '../../core/utils/snackbar_utils.dart';
 import '../../shared_widgets/app_section_card.dart';
+import '../../shared_widgets/app_segmented_control.dart';
 import 'data/staff_api_service.dart';
 import 'data/staff_model.dart';
 import 'data/staff_report_model.dart';
@@ -24,10 +27,23 @@ class StaffMonthlyReportScreen extends StatefulWidget {
       _StaffMonthlyReportScreenState();
 }
 
+const _periodOptions = ['Week', 'Fortnight', 'Month'];
+const _periodKeys = {
+  'Week': 'week',
+  'Fortnight': 'fortnight',
+  'Month': 'month',
+};
+const _periodLabels = {
+  'week': 'Week',
+  'fortnight': 'Fortnight',
+  'month': 'Month',
+};
+
 class _StaffMonthlyReportScreenState extends State<StaffMonthlyReportScreen> {
   final _apiService = const StaffApiService();
 
-  late DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
+  DateTime _referenceDate = BusinessTimezone.now();
+  String _period = 'month';
   StaffMonthlyReport? _report;
   bool _isLoading = true;
   bool _isRefreshing = false;
@@ -50,7 +66,8 @@ class _StaffMonthlyReportScreenState extends State<StaffMonthlyReportScreen> {
     try {
       final report = await _apiService.getMonthlyReport(
         staffId: widget.staff.id,
-        month: _month,
+        period: _period,
+        referenceDate: _referenceDate,
       );
       if (!mounted) return;
       setState(() {
@@ -70,14 +87,41 @@ class _StaffMonthlyReportScreenState extends State<StaffMonthlyReportScreen> {
       setState(() {
         _isLoading = false;
         _isRefreshing = false;
-        _error = 'Could not load the monthly report. Please try again.';
+        _error = 'Could not load the report. Please try again.';
       });
     }
   }
 
-  void _changeMonth(int delta) {
-    setState(() => _month = DateTime(_month.year, _month.month + delta));
+  void _changePeriod(String periodLabel) {
+    setState(() => _period = _periodKeys[periodLabel]!);
     _load();
+  }
+
+  void _shiftReferenceDate(int delta) {
+    setState(() {
+      _referenceDate = switch (_period) {
+        'week' => _referenceDate.add(Duration(days: 7 * delta)),
+        'fortnight' => _referenceDate.add(Duration(days: 14 * delta)),
+        _ => DateTime(
+          _referenceDate.year,
+          _referenceDate.month + delta,
+          _referenceDate.day,
+        ),
+      };
+    });
+    _load();
+  }
+
+  /// Full month name for a monthly view, or a "d MMM – d MMM yyyy" range for
+  /// week/fortnight views — built from the period actually returned by the
+  /// backend, not the (possibly mid-period) reference date.
+  String _periodHeaderLabel(StaffMonthlyReport report) {
+    if (report.period == 'month') {
+      return DateTimeUtils.formatMonthYear(report.periodStart);
+    }
+    final start = DateFormat('d MMM').format(report.periodStart);
+    final end = DateFormat('d MMM yyyy').format(report.periodEnd);
+    return '$start – $end';
   }
 
   Future<void> _exportPdf() async {
@@ -87,9 +131,10 @@ class _StaffMonthlyReportScreenState extends State<StaffMonthlyReportScreen> {
     setState(() => _isExporting = true);
     try {
       final bytes = await buildMonthlyReportPdf(widget.staff, report);
+      final rangeLabel = DateTimeUtils.toApiDate(report.periodStart);
       await Printing.sharePdf(
         bytes: bytes,
-        filename: '${widget.staff.staffCode}_${report.month}.pdf',
+        filename: '${widget.staff.staffCode}_${report.period}_$rangeLabel.pdf',
       );
     } catch (_) {
       if (!mounted) return;
@@ -107,7 +152,7 @@ class _StaffMonthlyReportScreenState extends State<StaffMonthlyReportScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
-        title: Text('${widget.staff.fullName} · Monthly Report'),
+        title: Text('${widget.staff.fullName} · Attendance Report'),
         actions: [
           if (_report != null)
             IconButton(
@@ -127,7 +172,13 @@ class _StaffMonthlyReportScreenState extends State<StaffMonthlyReportScreen> {
         child: ListView(
           padding: const EdgeInsets.all(AppSpacing.lg),
           children: [
-            _buildMonthHeader(),
+            AppSegmentedControl(
+              options: _periodOptions,
+              value: _periodLabels[_period]!,
+              onChanged: _changePeriod,
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            _buildPeriodHeader(),
             const SizedBox(height: AppSpacing.lg),
             if (_isLoading)
               const Padding(
@@ -157,19 +208,22 @@ class _StaffMonthlyReportScreenState extends State<StaffMonthlyReportScreen> {
     );
   }
 
-  Widget _buildMonthHeader() {
+  Widget _buildPeriodHeader() {
+    final report = _report;
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         IconButton(
-          onPressed: () => _changeMonth(-1),
+          onPressed: () => _shiftReferenceDate(-1),
           icon: const Icon(Icons.chevron_left),
         ),
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              DateTimeUtils.formatMonthYear(_month),
+              report == null
+                  ? _periodLabels[_period]!
+                  : _periodHeaderLabel(report),
               style: AppTypography.titleMd(color: AppColors.textPrimary),
             ),
             if (_isRefreshing) ...[
@@ -183,7 +237,7 @@ class _StaffMonthlyReportScreenState extends State<StaffMonthlyReportScreen> {
           ],
         ),
         IconButton(
-          onPressed: () => _changeMonth(1),
+          onPressed: () => _shiftReferenceDate(1),
           icon: const Icon(Icons.chevron_right),
         ),
       ],
@@ -194,7 +248,7 @@ class _StaffMonthlyReportScreenState extends State<StaffMonthlyReportScreen> {
     return AppSectionCard(
       letter: 'A',
       title: 'Summary',
-      subtitle: 'Hours, overtime & pay for the month',
+      subtitle: 'Hours, overtime & pay for the period',
       children: [
         Wrap(
           spacing: AppSpacing.md,
@@ -237,7 +291,7 @@ class _StaffMonthlyReportScreenState extends State<StaffMonthlyReportScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
             child: Text(
-              'No days to show yet for this month.',
+              'No days to show yet for this period.',
               style: AppTypography.bodyMd(color: AppColors.textMuted),
             ),
           )
@@ -345,24 +399,29 @@ class _DailyLogRow extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
-              DateTimeUtils.formatApiDate(log.date),
+              DateFormat('EEE, d MMM yyyy').format(DateTime.parse(log.date)),
               style: AppTypography.labelLg(color: AppColors.textPrimary),
             ),
             _DayStatusChip(status: _status),
           ],
         ),
         const SizedBox(height: AppSpacing.xs),
-        Text(
-          log.checkIn == null
-              ? 'No check-in'
-              : '${DateTimeUtils.formatTime(log.checkIn!.toLocal())}'
-                    ' – ${log.checkOut == null ? '—' : DateTimeUtils.formatTime(log.checkOut!.toLocal())}',
-          style: AppTypography.bodyMd(color: AppColors.textSecondary),
-        ),
+        if (log.checkIns.isEmpty)
+          Text(
+            'No check-in',
+            style: AppTypography.bodyMd(color: AppColors.textSecondary),
+          )
+        else
+          for (var i = 0; i < log.checkIns.length; i++)
+            Text(
+              '${DateTimeUtils.formatTime(BusinessTimezone.from(log.checkIns[i]))}'
+              ' – ${log.checkOuts[i] == null ? '—' : DateTimeUtils.formatTime(BusinessTimezone.from(log.checkOuts[i]!))}',
+              style: AppTypography.bodyMd(color: AppColors.textSecondary),
+            ),
         const SizedBox(height: AppSpacing.xs),
         Text(
           'Hours: ${log.hoursWorked == null ? '—' : formatReportHours(log.hoursWorked!)}'
-          '   ·   Break: ${log.breakMinutes}m',
+          '   ·   Break: ${log.breakMinutes > 0 ? formatReportHours(log.breakMinutes / 60) : '—'}',
           style: AppTypography.bodySm(color: AppColors.textMuted),
         ),
       ],

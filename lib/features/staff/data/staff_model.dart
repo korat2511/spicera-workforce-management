@@ -36,6 +36,7 @@ class Staff {
     this.weeklyHourLimit,
     this.monthlyHourLimit,
     required this.currency,
+    this.timezone,
     required this.status,
     this.profilePhotoUrl,
     this.pinSet = false,
@@ -65,6 +66,7 @@ class Staff {
       weeklyHourLimit: json['weekly_hour_limit'] as String?,
       monthlyHourLimit: json['monthly_hour_limit'] as String?,
       currency: json['currency'] as String,
+      timezone: json['timezone'] as String?,
       status: json['status'] as String,
       profilePhotoUrl: json['profile_photo'] as String?,
       pinSet: json['pin_set'] as bool? ?? false,
@@ -103,6 +105,7 @@ class Staff {
   final String? weeklyHourLimit;
   final String? monthlyHourLimit;
   final String currency;
+  final String? timezone;
   final String status;
   final String? profilePhotoUrl;
   final bool pinSet;

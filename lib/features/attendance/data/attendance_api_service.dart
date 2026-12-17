@@ -41,6 +41,9 @@ class AttendanceApiService {
     return AttendanceRecord.fromJson(response['data'] as Map<String, dynamic>);
   }
 
+  /// Returns every attendance record matching the filters — the backend
+  /// caps each page at 100 records, so this follows `pagination.last_page`
+  /// until exhausted instead of silently truncating busy days.
   Future<List<AttendanceRecord>> list({
     String? search,
     String? status,
@@ -50,24 +53,39 @@ class AttendanceApiService {
     int? locationId,
     int perPage = 100,
   }) async {
-    final query = <String, String>{
-      'per_page': '$perPage',
-      if (search != null && search.isNotEmpty) 'search': search,
-      'status': ?status,
-      if (staffId != null) 'staff_id': '$staffId',
-      if (dateFrom != null) 'date_from': DateTimeUtils.toApiDate(dateFrom),
-      if (dateTo != null) 'date_to': DateTimeUtils.toApiDate(dateTo),
-      if (locationId != null) 'location_id': '$locationId',
-    };
+    final records = <AttendanceRecord>[];
+    var page = 1;
 
-    final path = Uri(path: '/attendance', queryParameters: query).toString();
-    final response = await ApiClient.get(path);
-    final data = response['data'] as Map<String, dynamic>;
-    final attendance = data['attendance'] as List;
+    while (true) {
+      final query = <String, String>{
+        'page': '$page',
+        'per_page': '$perPage',
+        if (search != null && search.isNotEmpty) 'search': search,
+        'status': ?status,
+        if (staffId != null) 'staff_id': '$staffId',
+        if (dateFrom != null) 'date_from': DateTimeUtils.toApiDate(dateFrom),
+        if (dateTo != null) 'date_to': DateTimeUtils.toApiDate(dateTo),
+        if (locationId != null) 'location_id': '$locationId',
+      };
 
-    return attendance
-        .map((e) => AttendanceRecord.fromJson(e as Map<String, dynamic>))
-        .toList();
+      final path = Uri(path: '/attendance', queryParameters: query).toString();
+      final response = await ApiClient.get(path);
+      final data = response['data'] as Map<String, dynamic>;
+      final attendance = data['attendance'] as List;
+      records.addAll(
+        attendance.map(
+          (e) => AttendanceRecord.fromJson(e as Map<String, dynamic>),
+        ),
+      );
+
+      final lastPage =
+          (data['pagination'] as Map<String, dynamic>?)?['last_page'] as int? ??
+          1;
+      if (page >= lastPage) break;
+      page++;
+    }
+
+    return records;
   }
 
   /// Admin-entered check-out for a staff member whose session was left open

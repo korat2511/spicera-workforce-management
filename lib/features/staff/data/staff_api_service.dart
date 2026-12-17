@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import '../../../core/business_timezone.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/utils/date_time_utils.dart';
 import 'staff_list_page.dart';
@@ -29,13 +30,21 @@ class StaffApiService {
     final path = Uri(path: '/staff', queryParameters: query).toString();
     final response = await ApiClient.get(path);
 
-    return StaffListPage.fromJson(response['data'] as Map<String, dynamic>);
+    final result = StaffListPage.fromJson(
+      response['data'] as Map<String, dynamic>,
+    );
+    if (result.items.isNotEmpty) {
+      BusinessTimezone.set(result.items.first.timezone);
+    }
+    return result;
   }
 
   Future<Staff> getStaff(int staffId) async {
     final response = await ApiClient.get('/staff/$staffId');
 
-    return Staff.fromJson(response['data'] as Map<String, dynamic>);
+    final staff = Staff.fromJson(response['data'] as Map<String, dynamic>);
+    BusinessTimezone.set(staff.timezone);
+    return staff;
   }
 
   Future<Staff> createStaff({
@@ -213,16 +222,20 @@ class StaffApiService {
     return Staff.fromJson(response['data'] as Map<String, dynamic>);
   }
 
+  /// [period] is 'week', 'fortnight', or 'month'; [referenceDate] is any
+  /// day within the desired period.
   Future<StaffMonthlyReport> getMonthlyReport({
     required int staffId,
-    required DateTime month,
+    required String period,
+    required DateTime referenceDate,
   }) async {
-    final monthParam =
-        '${month.year}-${month.month.toString().padLeft(2, '0')}';
+    final dateParam = DateTimeUtils.toApiDate(referenceDate);
     final response = await ApiClient.get(
-      '/staff/$staffId/monthly-report?month=$monthParam',
+      '/staff/$staffId/monthly-report?period=$period&date=$dateParam',
     );
 
-    return StaffMonthlyReport.fromJson(response['data'] as Map<String, dynamic>);
+    return StaffMonthlyReport.fromJson(
+      response['data'] as Map<String, dynamic>,
+    );
   }
 }

@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\KioskDeviceController;
 use App\Http\Controllers\Api\LocationController;
+use App\Http\Controllers\Api\PortalUserController;
 use App\Http\Controllers\Api\ShiftController;
 use App\Http\Controllers\Api\StaffController;
 use Illuminate\Support\Facades\Route;
@@ -64,6 +65,14 @@ Route::prefix('v1')->group(function (): void {
             Route::post('/', [KioskDeviceController::class, 'store']);
             Route::delete('/{id}', [KioskDeviceController::class, 'destroy']);
             Route::delete('/{id}/force', [KioskDeviceController::class, 'forceDestroy']);
+        });
+
+        Route::prefix('portal-users')->group(function (): void {
+            Route::get('/', [PortalUserController::class, 'index']);
+            Route::get('/{id}', [PortalUserController::class, 'show']);
+            Route::post('/', [PortalUserController::class, 'store']);
+            Route::match(['put', 'patch'], '/{id}', [PortalUserController::class, 'update']);
+            Route::patch('/{id}/status', [PortalUserController::class, 'changeStatus']);
         });
 
         Route::get('/attendance', [AttendanceController::class, 'index']);

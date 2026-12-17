@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/auth/auth_controller.dart';
+import '../core/business_timezone.dart';
 import '../core/constants/app_colors.dart';
 import '../core/constants/app_radius.dart';
 import '../core/constants/app_spacing.dart';
@@ -207,9 +208,9 @@ class _LiveClockState extends State<_LiveClock> {
   @override
   void initState() {
     super.initState();
-    _now = DateTime.now();
+    _now = BusinessTimezone.now();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      setState(() => _now = DateTime.now());
+      setState(() => _now = BusinessTimezone.now());
     });
   }
 

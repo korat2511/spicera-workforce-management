@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/business_timezone.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_radius.dart';
 import '../../core/constants/app_shadows.dart';
@@ -53,7 +54,9 @@ class _AttendanceResultScreenState extends State<AttendanceResultScreen> {
       'break_end' => 'Back to Work',
       _ => 'Checked Out',
     };
-    final time = DateTimeUtils.formatTime(record.recordedAt.toLocal());
+    final time = DateTimeUtils.formatTime(
+      BusinessTimezone.from(record.recordedAt),
+    );
 
     return Scaffold(
       backgroundColor: AppColors.primary,

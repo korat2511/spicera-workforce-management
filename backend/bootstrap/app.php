@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\EnsurePortalRole;
 use App\Http\Middleware\ResolveKioskDevice;
 use App\Support\ApiResponse;
 use Illuminate\Auth\AuthenticationException;
@@ -21,17 +22,31 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        // This app is API-only and has no "login" route to redirect guests
-        // to, so unauthenticated requests should always fall through to the
-        // AuthenticationException JSON handler below instead of redirecting.
-        Authenticate::redirectUsing(fn () => null);
+        // This app is API-only apart from the team-access web console, which
+        // has no distinguishing URI prefix — only guests hitting one of its
+        // named "portal.*" routes get redirected to its login page,
+        // everything else falls through to the AuthenticationException JSON
+        // handler below.
+        Authenticate::redirectUsing(
+            fn (Request $request) => str_starts_with((string) $request->route()?->getName(), 'portal.')
+                ? route('portal.login')
+                : null
+        );
 
         $middleware->alias([
             'kiosk' => ResolveKioskDevice::class,
+            'portal.role' => EnsurePortalRole::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $isApiRequest = fn (Request $request): bool => $request->is('api/*') || $request->expectsJson();
+        // The attendance-photo route is shared by Sanctum (Flutter) and the
+        // portal (session) guards and has no HTML login page of its own, so
+        // an unauthenticated hit must get the JSON 401 envelope rather than
+        // Laravel's default redirect-to-`login` behavior (that route isn't
+        // defined in this API-only app).
+        $isApiRequest = fn (Request $request): bool => $request->is('api/*')
+            || $request->expectsJson()
+            || $request->routeIs('attendance-photos.show');
 
         $exceptions->shouldRenderJsonWhen($isApiRequest);
 

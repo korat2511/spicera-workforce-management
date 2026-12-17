@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../../core/business_timezone.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_radius.dart';
 import '../../core/constants/app_spacing.dart';
 import '../../core/constants/app_typography.dart';
+import '../../core/network/api_client.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/utils/date_time_utils.dart';
 import '../../core/utils/responsive_utils.dart';
@@ -19,11 +21,18 @@ const int _rosterStaffFlex = 40;
 const int _rosterTimeFlex = 22;
 const int _rosterHoursFlex = 18;
 const int _rosterBreakFlex = 18;
-const int _rosterStatusFlex = 22;
-const int _rosterActionFlex = 15;
+const int _rosterStatusFlex = 28;
+const int _rosterActionFlex = 11;
 const double _rosterMidGap = AppSpacing.md;
 
 const int _dateSwiperDays = 21;
+
+// Matches _DateChip's fixed width and the swiper's separatorBuilder gap —
+// used to compute exactly where a given day sits, rather than relying on
+// ListView's lazily-settled maxScrollExtent (unreliable on the very first
+// post-frame callback).
+const double _dateChipWidth = 68;
+const double _dateChipGap = AppSpacing.sm;
 
 bool _isSameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
@@ -37,6 +46,58 @@ String _formatDuration(Duration duration) {
   if (hours > 0 && minutes > 0) return '${hours}h ${minutes}m';
   if (hours > 0) return '${hours}h';
   return '${minutes}m';
+}
+
+/// One check-in/check-out pair within a day — a staff member can have more
+/// than one (split shifts, multiple locations), so a roster row shows one
+/// of these per session rather than a single pair.
+class _Session {
+  const _Session({required this.checkIn, this.checkOut});
+
+  final AttendanceRecord checkIn;
+  final AttendanceRecord? checkOut;
+
+  /// How many calendar days after check-in the check-out landed on. Null
+  /// when there's no check-out yet, or it falls on the same day.
+  int? get checkOutDayOffset {
+    final checkOut = this.checkOut;
+    if (checkOut == null) return null;
+    final inDate = _dateOnly(BusinessTimezone.from(checkIn.recordedAt));
+    final outDate = _dateOnly(BusinessTimezone.from(checkOut.recordedAt));
+    final offset = outDate.difference(inDate).inDays;
+    return offset > 0 ? offset : null;
+  }
+
+  /// Null until this session has an actual check-out.
+  Duration? get duration {
+    final checkOut = this.checkOut;
+    if (checkOut == null) return null;
+    return checkOut.recordedAt.difference(checkIn.recordedAt);
+  }
+}
+
+/// Pairs each check-in with the check-out that follows it, in
+/// chronological order — mirrors `StaffReportService::sessionsFor()` on
+/// the backend so the roster and the report agree. A trailing check-in
+/// with no check-out yet (still working, or forgot to punch out) is
+/// included with `checkOut: null`.
+List<_Session> _sessionsFor(List<AttendanceRecord> records) {
+  final sessions = <_Session>[];
+  AttendanceRecord? openCheckIn;
+
+  for (final record in records) {
+    if (record.isCheckIn) {
+      if (openCheckIn != null) sessions.add(_Session(checkIn: openCheckIn));
+      openCheckIn = record;
+    } else if (record.isCheckOut && openCheckIn != null) {
+      sessions.add(_Session(checkIn: openCheckIn, checkOut: record));
+      openCheckIn = null;
+    }
+  }
+
+  if (openCheckIn != null) sessions.add(_Session(checkIn: openCheckIn));
+
+  return sessions;
 }
 
 class AttendanceScreen extends StatefulWidget {
@@ -57,13 +118,19 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   bool _isLoading = true;
   String? _loadError;
 
+  /// Bumped on every `_load()` call so a slower, now-stale request (e.g. a
+  /// full-text search that's still in flight when the search box is
+  /// cleared a moment later) can't overwrite a newer one's results after
+  /// it finally resolves.
+  int _loadRequestId = 0;
+
   List<Staff> _activeStaff = [];
   bool _isLoadingStaff = true;
 
   List<Location> _locations = [];
   int? _locationFilter;
 
-  DateTime _selectedDate = _dateOnly(DateTime.now());
+  DateTime _selectedDate = _dateOnly(BusinessTimezone.now());
   String? _statusFilter;
 
   bool get _isSearching => _searchController.text.trim().isNotEmpty;
@@ -106,13 +173,31 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     _loadStaff();
     _load();
     _loadLocations();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_dateScrollController.hasClients) {
-        _dateScrollController.jumpTo(
-          _dateScrollController.position.maxScrollExtent,
-        );
-      }
-    });
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _scrollToSelectedDate(),
+    );
+  }
+
+  /// Centers the selected date's chip in the swiper. Computes the target
+  /// offset directly from the chip's known fixed width/gap instead of
+  /// `maxScrollExtent`, which isn't reliably settled on the very first
+  /// post-frame callback — a no-op if the date isn't in the visible
+  /// `_dateSwiperDays`-day window (e.g. a far-past date picked via the
+  /// calendar icon).
+  void _scrollToSelectedDate() {
+    if (!_dateScrollController.hasClients) return;
+
+    final today = _dateOnly(BusinessTimezone.now());
+    final index = _dateSwiperDays - 1 - today.difference(_selectedDate).inDays;
+    if (index < 0 || index >= _dateSwiperDays) return;
+
+    final chipStart = index * (_dateChipWidth + _dateChipGap);
+    final viewportWidth = _dateScrollController.position.viewportDimension;
+    final targetOffset = chipStart - (viewportWidth / 2) + (_dateChipWidth / 2);
+
+    _dateScrollController.jumpTo(
+      targetOffset.clamp(0.0, _dateScrollController.position.maxScrollExtent),
+    );
   }
 
   Future<void> _loadLocations() async {
@@ -157,6 +242,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   }
 
   Future<void> _load() async {
+    final requestId = ++_loadRequestId;
+
     setState(() {
       _isLoading = true;
       _loadError = null;
@@ -171,33 +258,32 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         dateTo: searching ? null : _selectedDate,
         locationId: _locationFilter,
       );
-      if (!mounted) return;
+      if (!mounted || requestId != _loadRequestId) return;
       setState(() {
         _records = records;
         _isLoading = false;
       });
+      // A pull-to-refresh reload can leave the date swiper's scroll offset
+      // out of sync with the selected date (RefreshIndicator's overscroll
+      // handling disturbs the nested horizontal ListView) — re-center it
+      // every time fresh data lands rather than relying on it to hold its
+      // position on its own.
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _scrollToSelectedDate(),
+      );
     } on ApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted || requestId != _loadRequestId) return;
       setState(() {
         _isLoading = false;
         _loadError = e.message;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || requestId != _loadRequestId) return;
       setState(() {
         _isLoading = false;
         _loadError = 'Could not load attendance records. Please try again.';
       });
     }
-  }
-
-  AttendanceRecord? _findRecord(String staffCode, String type) {
-    for (final record in _records) {
-      if (record.staffCode == staffCode && record.type == type) {
-        return record;
-      }
-    }
-    return null;
   }
 
   List<AttendanceRecord> _recordsForStaff(String staffCode) {
@@ -210,14 +296,17 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   void _selectDate(DateTime date) {
     setState(() => _selectedDate = date);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _scrollToSelectedDate(),
+    );
     _load();
   }
 
   Future<void> _pickDate() async {
     final picked = await showDatePicker(
       context: context,
-      firstDate: DateTime.now().subtract(const Duration(days: 365)),
-      lastDate: _dateOnly(DateTime.now()),
+      firstDate: BusinessTimezone.now().subtract(const Duration(days: 365)),
+      lastDate: _dateOnly(BusinessTimezone.now()),
       initialDate: _selectedDate,
     );
     if (picked == null) return;
@@ -232,7 +321,13 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         insetPadding: const EdgeInsets.all(AppSpacing.lg),
         child: Stack(
           children: [
-            InteractiveViewer(child: Image.network(url, fit: BoxFit.contain)),
+            InteractiveViewer(
+              child: Image.network(
+                url,
+                fit: BoxFit.contain,
+                headers: ApiClient.authHeaders,
+              ),
+            ),
             Positioned(
               top: AppSpacing.sm,
               right: AppSpacing.sm,
@@ -247,12 +342,29 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     );
   }
 
+  /// Full-screen sheet listing every session's check-in/check-out photo for
+  /// a staff member, each with its time and location — one pair per
+  /// session when they have more than one in a day.
+  void _viewPhotos(_RosterRow row) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppColors.surfaceCard,
+      // Material 3's bottom sheet caps itself at 640px wide by default on
+      // large screens — this is a full admin screen, not a compact sheet,
+      // so it should span the full width instead.
+      constraints: const BoxConstraints(maxWidth: double.infinity),
+      builder: (context) => _PhotoSheet(row: row, onViewPhoto: _viewPhoto),
+    );
+  }
+
   /// Admin-entered check-out for a row whose session was left open — a
   /// past "Missed Punch Out" day, or ending today's still-active session
   /// early. Collects a date + time, then closes the open session via the
   /// new endpoint and reloads.
   Future<void> _setCheckout(_RosterRow row) async {
-    final today = _dateOnly(DateTime.now());
+    final today = _dateOnly(BusinessTimezone.now());
     final isToday = _isSameDay(row.viewedDate, today);
 
     final date = await showDatePicker(
@@ -266,7 +378,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     final time = await showTimePicker(
       context: context,
       initialTime: isToday
-          ? TimeOfDay.now()
+          ? TimeOfDay.fromDateTime(BusinessTimezone.now())
           : const TimeOfDay(hour: 18, minute: 0),
     );
     if (time == null || !mounted) return;
@@ -304,38 +416,43 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView(
-        padding: EdgeInsets.zero,
-        children: [
-          Padding(
-            padding:
-                ResponsiveUtils.screenPadding(context) +
-                const EdgeInsets.only(top: AppSpacing.md),
-            child: _buildStatsRow(context),
+    // Stats + toolbar (including the date swiper) are a fixed header, not
+    // part of the scrollable body — scrolling the roster below must never
+    // be able to disturb the swiper's position or its selected-date
+    // highlight, which repeatedly happened when everything shared one
+    // scrollable.
+    return Column(
+      children: [
+        Padding(
+          padding:
+              ResponsiveUtils.screenPadding(context) +
+              const EdgeInsets.only(top: AppSpacing.md),
+          child: _buildStatsRow(context),
+        ),
+        Padding(
+          padding:
+              ResponsiveUtils.screenPadding(context) +
+              const EdgeInsets.symmetric(vertical: AppSpacing.md),
+          child: _buildToolbar(context),
+        ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _load,
+            child: ListView(
+              padding:
+                  ResponsiveUtils.screenPadding(context) +
+                  const EdgeInsets.only(bottom: AppSpacing.xl),
+              children: [_buildBody(context)],
+            ),
           ),
-          Padding(
-            padding:
-                ResponsiveUtils.screenPadding(context) +
-                const EdgeInsets.symmetric(vertical: AppSpacing.md),
-            child: _buildToolbar(context),
-          ),
-          Padding(
-            padding:
-                ResponsiveUtils.screenPadding(context) +
-                const EdgeInsets.only(bottom: AppSpacing.xl),
-            child: _buildBody(context),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
   Widget _buildStatsRow(BuildContext context) {
     final total = _records.length;
     final checkedIn = _records.where((r) => r.isCheckIn).length;
-    final late = _records.where((r) => r.status == 'late').length;
 
     final cards = [
       _StatCard(
@@ -355,10 +472,18 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         iconColor: AppColors.onDutyText,
       ),
       _StatCard(
-        label: 'LATE',
-        value: '$late',
-        caption: 'Late arrivals',
-        icon: Icons.schedule,
+        label: 'CURRENTLY WORKING',
+        value: '$_currentlyWorkingCount',
+        caption: 'Checked in, not on break',
+        icon: Icons.work_outline,
+        iconBackground: AppColors.onDutyBackground,
+        iconColor: AppColors.onDutyText,
+      ),
+      _StatCard(
+        label: 'ON BREAK',
+        value: '$_onBreakCount',
+        caption: 'Currently on break',
+        icon: Icons.free_breakfast,
         iconBackground: AppColors.breakBackground,
         iconColor: AppColors.breakText,
       ),
@@ -375,13 +500,16 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       );
     }
 
-    return Row(
-      children: [
-        for (var i = 0; i < cards.length; i++) ...[
-          Expanded(child: cards[i]),
-          if (i != cards.length - 1) const SizedBox(width: AppSpacing.sm),
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < cards.length; i++) ...[
+            Expanded(child: cards[i]),
+            if (i != cards.length - 1) const SizedBox(width: AppSpacing.sm),
+          ],
         ],
-      ],
+      ),
     );
   }
 
@@ -389,6 +517,30 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     if (_isSearching) return 'All matching records';
     return _dateHeaderLabel(_selectedDate);
   }
+
+  /// Each staff member's most recent record within the viewed range.
+  List<AttendanceRecord> get _latestRecordByStaff {
+    final byStaff = <String, List<AttendanceRecord>>{};
+    for (final record in _records) {
+      byStaff.putIfAbsent(record.staffCode, () => []).add(record);
+    }
+
+    return [
+      for (final records in byStaff.values)
+        (records.toList()..sort((a, b) => a.recordedAt.compareTo(b.recordedAt)))
+            .last,
+    ];
+  }
+
+  /// Staff whose most recent record for the viewed range is a `break_start`
+  /// with no `break_end` after it yet.
+  int get _onBreakCount =>
+      _latestRecordByStaff.where((r) => r.isBreakStart).length;
+
+  /// Staff who are checked in with an open session (not on break, not
+  /// checked out) as of their most recent record for the viewed range.
+  int get _currentlyWorkingCount =>
+      _latestRecordByStaff.where((r) => r.isCheckIn || r.isBreakEnd).length;
 
   Widget _buildToolbar(BuildContext context) {
     return Column(
@@ -462,19 +614,30 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
           ],
         ),
         const SizedBox(height: AppSpacing.md),
-        if (_isSearching)
-          Text(
+        // Both branches stay in the children list at a fixed position
+        // (toggled via Visibility, never added/removed) so Flutter's
+        // positional reconciliation never tears down and recreates the
+        // swiper's ListView — that would silently reset its scroll offset
+        // to 0 every time a search is cleared.
+        Visibility(
+          visible: _isSearching,
+          maintainState: true,
+          child: Text(
             'Showing matches across all dates',
             style: AppTypography.bodySm(color: AppColors.textMuted),
-          )
-        else
-          _buildDateSwiper(context),
+          ),
+        ),
+        Visibility(
+          visible: !_isSearching,
+          maintainState: true,
+          child: _buildDateSwiper(context),
+        ),
       ],
     );
   }
 
   Widget _buildDateSwiper(BuildContext context) {
-    final today = _dateOnly(DateTime.now());
+    final today = _dateOnly(BusinessTimezone.now());
     final days = List.generate(
       _dateSwiperDays,
       (i) => today.subtract(Duration(days: _dateSwiperDays - 1 - i)),
@@ -552,8 +715,6 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             code: staff.staffCode,
             viewedDate: _selectedDate,
             joiningDate: DateTime.parse(staff.joiningDate),
-            checkIn: _findRecord(staff.staffCode, 'check_in'),
-            checkOut: _findRecord(staff.staffCode, 'check_out'),
             allRecords: _recordsForStaff(staff.staffCode),
           ),
         )
@@ -586,7 +747,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
     return _RosterTable(
       rows: rows,
-      onViewPhoto: _viewPhoto,
+      onViewPhoto: _viewPhotos,
       onSetCheckout: _setCheckout,
     );
   }
@@ -620,7 +781,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
     final grouped = <String, List<AttendanceRecord>>{};
     for (final record in _records) {
-      final label = _dateHeaderLabel(record.recordedAt.toLocal());
+      final label = _dateHeaderLabel(BusinessTimezone.from(record.recordedAt));
       grouped.putIfAbsent(label, () => []).add(record);
     }
 
@@ -639,7 +800,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             padding: const EdgeInsets.only(bottom: AppSpacing.lg),
             child: _RosterTable(
               rows: _pairRecordsByStaff(entry.value),
-              onViewPhoto: _viewPhoto,
+              onViewPhoto: _viewPhotos,
               onSetCheckout: _setCheckout,
             ),
           ),
@@ -648,19 +809,13 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     );
   }
 
-  /// Pairs same-day check-in/check-out punches per staff member into roster
-  /// rows, matching the table layout the Today view already uses.
+  /// Groups same-day punches per staff member into roster rows, matching
+  /// the table layout the Today view already uses — session pairing
+  /// happens inside `_RosterRow.sessions`.
   List<_RosterRow> _pairRecordsByStaff(List<AttendanceRecord> records) {
     final byStaffCode = <String, List<AttendanceRecord>>{};
     for (final record in records) {
       byStaffCode.putIfAbsent(record.staffCode, () => []).add(record);
-    }
-
-    AttendanceRecord? firstOfType(List<AttendanceRecord> records, String type) {
-      for (final record in records) {
-        if (record.type == type) return record;
-      }
-      return null;
     }
 
     return byStaffCode.values.map((staffRecords) {
@@ -671,16 +826,14 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         staffId: first.staffId,
         name: first.staffFullName,
         code: first.staffCode,
-        viewedDate: first.recordedAt.toLocal(),
-        checkIn: firstOfType(staffRecords, 'check_in'),
-        checkOut: firstOfType(staffRecords, 'check_out'),
+        viewedDate: BusinessTimezone.from(first.recordedAt),
         allRecords: sorted,
       );
     }).toList();
   }
 
   String _dateHeaderLabel(DateTime date) {
-    final today = _dateOnly(DateTime.now());
+    final today = _dateOnly(BusinessTimezone.now());
     final yesterday = today.subtract(const Duration(days: 1));
     final d = _dateOnly(date);
 
@@ -769,11 +922,12 @@ class _DateChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isToday = _isSameDay(date, _dateOnly(DateTime.now()));
+    final isToday = _isSameDay(date, _dateOnly(BusinessTimezone.now()));
 
     return GestureDetector(
       onTap: onTap,
       child: Container(
+
         width: 68,
         padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
         decoration: BoxDecoration(
@@ -870,8 +1024,6 @@ class _RosterRow {
     required this.code,
     required this.viewedDate,
     this.joiningDate,
-    this.checkIn,
-    this.checkOut,
     this.allRecords = const [],
   });
 
@@ -889,21 +1041,21 @@ class _RosterRow {
   /// were even hired", not an absence.
   final DateTime? joiningDate;
 
-  final AttendanceRecord? checkIn;
-  final AttendanceRecord? checkOut;
-
-  /// Every one of today's records for this staff member, chronological —
-  /// used to detect break state/duration without disturbing the
-  /// first-check-in/first-check-out pairing above.
+  /// Every one of this day's records for this staff member, chronological.
   final List<AttendanceRecord> allRecords;
+
+  /// This day's check-in/check-out pairs — a staff member can have more
+  /// than one (split shifts, multiple locations).
+  List<_Session> get sessions => _sessionsFor(allRecords);
 
   bool get isOnBreak => allRecords.isNotEmpty && allRecords.last.isBreakStart;
 
   String get status {
-    final today = _dateOnly(DateTime.now());
+    final today = _dateOnly(BusinessTimezone.now());
     final isPastDay = _dateOnly(viewedDate).isBefore(today);
+    final sessions = this.sessions;
 
-    if (checkIn == null) {
+    if (sessions.isEmpty) {
       final joined = joiningDate;
       if (joined != null && _dateOnly(viewedDate).isBefore(_dateOnly(joined))) {
         return 'not_applicable';
@@ -915,38 +1067,35 @@ class _RosterRow {
     // day has passed, an open session (no check-out, or stuck mid-break)
     // means the staff member simply never punched out, not that they're
     // still clocked in.
+    final lastSession = sessions.last;
     if (isPastDay) {
-      return checkOut == null ? 'missed_punch_out' : 'present';
+      return lastSession.checkOut == null ? 'missed_punch_out' : 'present';
     }
     if (isOnBreak) return 'on_break';
-    if (checkOut == null) return 'currently_working';
+    if (lastSession.checkOut == null) return 'currently_working';
     return 'present';
   }
 
-  /// How many calendar days after check-in the check-out landed on, e.g. 1
-  /// for an overnight shift that clocks out after midnight. Null when there
-  /// isn't a check-in/check-out pair or they fall on the same day.
-  int? get checkOutDayOffset {
-    if (checkIn == null || checkOut == null) return null;
-    final inDate = _dateOnly(checkIn!.recordedAt.toLocal());
-    final outDate = _dateOnly(checkOut!.recordedAt.toLocal());
-    final offset = outDate.difference(inDate).inDays;
-    return offset > 0 ? offset : null;
-  }
-
-  /// Time worked between check-in and check-out, e.g. "8h 3m". Null until
-  /// the staff member has actually punched out.
+  /// Sum of every completed session's duration this day, e.g. "8h 3m".
+  /// Null until at least one session has been completed.
   String? get totalHoursLabel {
-    if (checkIn == null || checkOut == null) return null;
-    final diff = checkOut!.recordedAt.difference(checkIn!.recordedAt);
-    return diff.inMinutes > 0 ? _formatDuration(diff) : null;
+    final durations = sessions
+        .map((session) => session.duration)
+        .whereType<Duration>();
+    if (durations.isEmpty) return null;
+    final total = durations.reduce((a, b) => a + b);
+    return total.inMinutes > 0 ? _formatDuration(total) : null;
   }
 
-  /// Total break time taken today, e.g. "15m". Sums every completed
+  /// Total break time taken this day, e.g. "15m". Sums every completed
   /// break_start→break_end pair, plus the time elapsed so far if currently
-  /// on an open break. Null when there were no breaks today.
+  /// on an open break. Null when there were no breaks this day, or when
+  /// there's no session at all for this day — a break record can still
+  /// land on "today" for an overnight shift that checked in the day
+  /// before, but that break belongs to the day the shift actually started,
+  /// not this one.
   String? get breakTimeLabel {
-    if (allRecords.isEmpty) return null;
+    if (sessions.isEmpty || allRecords.isEmpty) return null;
 
     var total = Duration.zero;
     DateTime? openBreakStart;
@@ -961,7 +1110,7 @@ class _RosterRow {
     }
 
     if (openBreakStart != null) {
-      total += DateTime.now().toUtc().difference(openBreakStart);
+      total += BusinessTimezone.now().difference(openBreakStart);
     }
 
     return total.inMinutes > 0 ? _formatDuration(total) : null;
@@ -976,7 +1125,7 @@ class _RosterTable extends StatelessWidget {
   });
 
   final List<_RosterRow> rows;
-  final ValueChanged<String> onViewPhoto;
+  final ValueChanged<_RosterRow> onViewPhoto;
   final ValueChanged<_RosterRow> onSetCheckout;
 
   @override
@@ -1098,7 +1247,7 @@ class _RosterTableRow extends StatelessWidget {
 
   final _RosterRow row;
   final bool isLast;
-  final ValueChanged<String> onViewPhoto;
+  final ValueChanged<_RosterRow> onViewPhoto;
   final ValueChanged<_RosterRow> onSetCheckout;
 
   String _initialsFor(String fullName) {
@@ -1110,7 +1259,7 @@ class _RosterTableRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final photoUrl = row.checkOut?.photoUrl ?? row.checkIn?.photoUrl;
+    final sessions = row.sessions;
 
     return Container(
       padding: const EdgeInsets.symmetric(
@@ -1172,64 +1321,94 @@ class _RosterTableRow extends StatelessWidget {
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             flex: _rosterTimeFlex,
-            child: Center(
-              child: row.checkIn == null
-                  ? Text(
+            child: row.sessions.isEmpty
+                ? Center(
+                    child: Text(
                       '—',
                       style: AppTypography.bodyMd(color: AppColors.textMuted),
-                    )
-                  : Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          DateTimeUtils.formatTime(
-                            row.checkIn!.recordedAt.toLocal(),
-                          ),
-                          style: AppTypography.labelLg(
-                            color: AppColors.textPrimary,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        const Icon(
-                          Icons.check_circle,
-                          size: 14,
-                          color: AppColors.onDutyText,
-                        ),
-                      ],
                     ),
-            ),
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final session in row.sessions)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                DateTimeUtils.formatTime(
+                                  BusinessTimezone.from(
+                                    session.checkIn.recordedAt,
+                                  ),
+                                ),
+                                style: AppTypography.labelLg(
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              const Icon(
+                                Icons.check_circle,
+                                size: 14,
+                                color: AppColors.onDutyText,
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
           ),
           const SizedBox(width: _rosterMidGap),
           Expanded(
             flex: _rosterTimeFlex,
-            child: Center(
-              child: row.checkOut == null
-                  ? Text(
+            child: row.sessions.isEmpty
+                ? Center(
+                    child: Text(
                       '—',
                       style: AppTypography.labelLg(color: AppColors.textMuted),
-                    )
-                  : RichText(
-                      text: TextSpan(
-                        style: AppTypography.labelLg(
-                          color: AppColors.textPrimary,
-                        ),
-                        children: [
-                          TextSpan(
-                            text: DateTimeUtils.formatTime(
-                              row.checkOut!.recordedAt.toLocal(),
-                            ),
-                          ),
-                          if (row.checkOutDayOffset != null)
-                            TextSpan(
-                              text: ' (+${row.checkOutDayOffset})',
-                              style: AppTypography.labelSm(
-                                color: AppColors.breakText,
-                              ),
-                            ),
-                        ],
-                      ),
                     ),
-            ),
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final session in row.sessions)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: session.checkOut == null
+                              ? Text(
+                                  '—',
+                                  style: AppTypography.labelLg(
+                                    color: AppColors.textMuted,
+                                  ),
+                                )
+                              : RichText(
+                                  text: TextSpan(
+                                    style: AppTypography.labelLg(
+                                      color: AppColors.textPrimary,
+                                    ),
+                                    children: [
+                                      TextSpan(
+                                        text: DateTimeUtils.formatTime(
+                                          BusinessTimezone.from(
+                                            session.checkOut!.recordedAt,
+                                          ),
+                                        ),
+                                      ),
+                                      if (session.checkOutDayOffset != null)
+                                        TextSpan(
+                                          text:
+                                              ' (+${session.checkOutDayOffset})',
+                                          style: AppTypography.labelSm(
+                                            color: AppColors.breakText,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                        ),
+                    ],
+                  ),
           ),
           const SizedBox(width: _rosterMidGap),
           Expanded(
@@ -1267,16 +1446,21 @@ class _RosterTableRow extends StatelessWidget {
           Expanded(
             flex: _rosterStatusFlex,
             child: Center(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+              // Wrap (not Row) so a long status label + the check-out icon
+              // drop to a second line instead of overflowing the column on
+              // narrower screens.
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: AppSpacing.xs,
+                runSpacing: 2,
                 children: [
                   _StatusChip(status: row.status),
                   if (const {
                     'currently_working',
                     'on_break',
                     'missed_punch_out',
-                  }.contains(row.status)) ...[
-                    const SizedBox(width: AppSpacing.xs),
+                  }.contains(row.status))
                     IconButton(
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints(),
@@ -1288,7 +1472,6 @@ class _RosterTableRow extends StatelessWidget {
                       ),
                       onPressed: () => onSetCheckout(row),
                     ),
-                  ],
                 ],
               ),
             ),
@@ -1303,18 +1486,211 @@ class _RosterTableRow extends StatelessWidget {
                 icon: Icon(
                   Icons.image_outlined,
                   size: 20,
-                  color: photoUrl == null
+                  color: sessions.isEmpty
                       ? AppColors.textMuted
                       : AppColors.primary,
                 ),
-                onPressed: photoUrl == null
-                    ? null
-                    : () => onViewPhoto(photoUrl),
+                onPressed: sessions.isEmpty ? null : () => onViewPhoto(row),
               ),
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Full-screen white sheet listing every session's check-in/check-out
+/// photo, time, and location for a staff member — one pair per session
+/// when they have more than one (split shifts, multiple locations).
+class _PhotoSheet extends StatelessWidget {
+  const _PhotoSheet({required this.row, required this.onViewPhoto});
+
+  final _RosterRow row;
+  final ValueChanged<String> onViewPhoto;
+
+  String _dateTimeLabel(AttendanceRecord record) {
+    final local = BusinessTimezone.from(record.recordedAt);
+    return '${DateTimeUtils.formatDayDate(local)} · ${DateTimeUtils.formatTime(local)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sessions = row.sessions;
+
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.92,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.md,
+                AppSpacing.sm,
+                AppSpacing.md,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          row.name,
+                          style: AppTypography.headlineSm(
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          row.code,
+                          style: AppTypography.bodySm(
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: sessions.isEmpty
+                  ? Center(
+                      child: Text(
+                        'No punches to show.',
+                        style: AppTypography.bodyMd(color: AppColors.textMuted),
+                      ),
+                    )
+                  // The sheet itself spans the full screen width, but the
+                  // photo grid is capped and centered so thumbnails don't
+                  // stretch into oversized squares on wide screens.
+                  : Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 900),
+                        child: ListView.separated(
+                          padding: const EdgeInsets.all(AppSpacing.lg),
+                          itemCount: sessions.length,
+                          separatorBuilder: (context, index) =>
+                              const SizedBox(height: AppSpacing.lg),
+                          itemBuilder: (context, index) {
+                            final session = sessions[index];
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (sessions.length > 1) ...[
+                                  Text(
+                                    'Session ${index + 1}',
+                                    style: AppTypography.labelMd(
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ),
+                                  const SizedBox(height: AppSpacing.sm),
+                                ],
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: _PunchPhotoCard(
+                                        label: 'Check In',
+                                        record: session.checkIn,
+                                        dateTimeLabel: _dateTimeLabel(
+                                          session.checkIn,
+                                        ),
+                                        onViewPhoto: onViewPhoto,
+                                      ),
+                                    ),
+                                    const SizedBox(width: AppSpacing.md),
+                                    Expanded(
+                                      child: _PunchPhotoCard(
+                                        label: 'Check Out',
+                                        record: session.checkOut,
+                                        dateTimeLabel: session.checkOut == null
+                                            ? null
+                                            : _dateTimeLabel(session.checkOut!),
+                                        onViewPhoto: onViewPhoto,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PunchPhotoCard extends StatelessWidget {
+  const _PunchPhotoCard({
+    required this.label,
+    required this.record,
+    required this.dateTimeLabel,
+    required this.onViewPhoto,
+  });
+
+  final String label;
+
+  /// Null when this is a check-out slot with no check-out yet.
+  final AttendanceRecord? record;
+  final String? dateTimeLabel;
+  final ValueChanged<String> onViewPhoto;
+
+  @override
+  Widget build(BuildContext context) {
+    final photoUrl = record?.photoUrl;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: AppTypography.labelSm(color: AppColors.textMuted)),
+        const SizedBox(height: AppSpacing.xs),
+        AspectRatio(
+          aspectRatio: 1,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(AppRadius.base),
+            child: GestureDetector(
+              onTap: photoUrl == null ? null : () => onViewPhoto(photoUrl),
+              child: Container(
+                color: AppColors.surfaceInput,
+                child: photoUrl == null
+                    ? Icon(
+                        record == null
+                            ? Icons.remove_circle_outline
+                            : Icons.image_not_supported_outlined,
+                        color: AppColors.textMuted,
+                      )
+                    : Image.network(
+                        photoUrl,
+                        fit: BoxFit.cover,
+                        headers: ApiClient.authHeaders,
+                      ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          dateTimeLabel ?? (record == null ? 'Missed Punch Out' : '—'),
+          style: AppTypography.bodySm(color: AppColors.textSecondary),
+        ),
+        if (record?.locationName != null)
+          Text(
+            record!.locationName!,
+            style: AppTypography.bodySm(color: AppColors.textMuted),
+          ),
+      ],
     );
   }
 }

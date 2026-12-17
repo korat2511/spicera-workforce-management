@@ -40,8 +40,8 @@ class LocationApiTest extends TestCase
     public function test_it_includes_staff_counts(): void
     {
         $location = Location::factory()->for($this->business)->create(['name' => 'South Eveleigh']);
-        Staff::factory()->for($this->business)->create(['location_id' => $location->id]);
-        Staff::factory()->for($this->business)->create(['location_id' => $location->id]);
+        Staff::factory()->for($this->business)->create()->locations()->attach($location->id);
+        Staff::factory()->for($this->business)->create()->locations()->attach($location->id);
 
         $this->getJson('/api/v1/locations')
             ->assertOk()

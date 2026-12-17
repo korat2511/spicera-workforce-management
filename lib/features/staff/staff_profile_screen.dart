@@ -289,7 +289,9 @@ class _StaffProfileScreenState extends State<StaffProfileScreen> {
             _InfoRow(
               icon: Icons.storefront_outlined,
               label: 'Locations',
-              value: _staff.locations.isEmpty ? 'Not set' : _staff.locationNames,
+              value: _staff.locations.isEmpty
+                  ? 'Not set'
+                  : _staff.locationNames,
             ),
             _InfoRow(
               icon: Icons.badge_outlined,
@@ -385,7 +387,9 @@ class _StaffProfileScreenState extends State<StaffProfileScreen> {
                   : Icons.lock_open_outlined,
               label: 'Attendance PIN',
               value: _staff.pinSet ? '••••••' : 'Not set',
-              valueColor: _staff.pinSet ? AppColors.onDutyText : AppColors.error,
+              valueColor: _staff.pinSet
+                  ? AppColors.onDutyText
+                  : AppColors.error,
               trailing: _staff.pinSet
                   ? Row(
                       mainAxisSize: MainAxisSize.min,
@@ -413,7 +417,7 @@ class _StaffProfileScreenState extends State<StaffProfileScreen> {
         OutlinedButton.icon(
           onPressed: _goToMonthlyReport,
           icon: const Icon(Icons.bar_chart_outlined),
-          label: const Text('Monthly Report'),
+          label: const Text('Attendance Report'),
           style: OutlinedButton.styleFrom(
             minimumSize: const Size.fromHeight(44),
           ),
@@ -793,9 +797,7 @@ class _PinWizardDialogState extends State<_PinWizardDialog> {
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 40),
                   child: Text(
-                    _isVerifying
-                        ? 'Checking PIN...'
-                        : (_error ?? ' '),
+                    _isVerifying ? 'Checking PIN...' : (_error ?? ' '),
                     style: AppTypography.bodyMd(
                       color: _isVerifying
                           ? AppColors.textMuted

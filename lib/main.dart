@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart';
 
 import 'core/auth/auth_controller.dart';
 import 'core/auth/kiosk_device_controller.dart';
+import 'core/business_timezone.dart';
 import 'core/settings/font_scale_controller.dart';
 import 'core/theme/app_theme.dart';
 import 'core/utils/navigation_utils.dart';
@@ -10,6 +11,7 @@ import 'features/splash/splash_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  BusinessTimezone.initialize();
   fontScaleController.load();
   authController.load();
   kioskDeviceController.load();

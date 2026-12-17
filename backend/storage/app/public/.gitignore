@@ -1,2 +1,5 @@
 *
 !.gitignore
+!attendance-photos
+attendance-photos/*
+!attendance-photos/.htaccess
